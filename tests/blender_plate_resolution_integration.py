@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,6 +48,33 @@ with tempfile.TemporaryDirectory(prefix='bar_ao_resolution_') as temp:
         assert metadata['buildinggrounddecalsizex'] == 2 * max(fx, fz)
         assert not any(s.name.startswith('_BAR_AO_BAKE') for s in bpy.data.scenes)
         print(f'PASS: {choice} {fx}x{fz} footprint -> {expected}x{expected} PNG')
+
+    # Verify the saved PNG, not just intermediate arrays, with an asymmetric
+    # occluder in both model compatibility modes. Blender reads rows bottom-up.
+    cube = settings.root
+    root = bpy.data.objects.new('Plate orientation fixture', None)
+    scene.collection.objects.link(root)
+    cube.parent = root
+    cube.location = (12, 8, 4.1)
+    settings.root = root
+    settings.resolution = '128'
+    settings.footprint_x = settings.footprint_y = 2
+    settings.distance = 32
+    bpy.context.view_layer.update()
+    centroids = []
+    for compat in (False, True):
+        scene['s3ocompat'] = compat
+        path = Path(temp) / f'orientation_{compat}.png'
+        assert bpy.ops.glb_ao.bake_plate(filepath=str(path)) == {'FINISHED'}
+        image = bpy.data.images.load(str(path), check_existing=False)
+        alpha = np.array(image.pixels[:]).reshape((128, 128, 4))[:, :, 3]
+        y, x = np.indices(alpha.shape)
+        centroids.append(((x * alpha).sum() / alpha.sum(), (y * alpha).sum() / alpha.sum()))
+        bpy.data.images.remove(image)
+    assert centroids[0][0] > 64 and centroids[0][1] < 63, centroids
+    assert centroids[1][0] < 63 and centroids[1][1] > 64, centroids
+    assert np.allclose(np.array(centroids[0]) + np.array(centroids[1]), [127, 127], atol=0.1), centroids
+    print('PASS: saved PNG vertical orientation in both compatibility modes')
 
 addon.unregister()
 print('ALL PLATE RESOLUTION CHECKS PASSED')

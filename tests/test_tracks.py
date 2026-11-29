@@ -101,7 +101,10 @@ class TrackTests(unittest.TestCase):
             self.assertEqual(report['tracks']['unitdef']['trackstretch'], 0.5)
             self.assertEqual(report['stages']['runtime']['status'], 'pending')
             self.assertEqual(json.loads(manifest.read_text())['outputs']['bmp']['path'], str(path.resolve()))
-            self.assertEqual(len(report['outputs']), 6)
+            self.assertEqual(set(report['outputs']), {'bmp', 'contact'})
+            self.assertEqual({p.name for p in Path(folder).iterdir()},
+                             {'sample_tracks.bmp', 'sample_tracks_contact.png', 'sample_tracks.json'})
+            self.assertEqual(json.loads(manifest.read_text())['tracks']['unitdef'], report['tracks']['unitdef'])
             for output in report['outputs'].values():
                 self.assertTrue(Path(output['path']).is_file())
 

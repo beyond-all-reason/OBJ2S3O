@@ -33,11 +33,9 @@ have zero opacity. The longitudinal edges use a configurable joining collar;
 the unmodified raw contact mask is also saved.
 
 **Generate Vehicle Track BMP** writes a 24-bit Recoil data bitmap (R=brightness,
-G=opacity, B=0), raw contact PNG, single decoded RGBA PNG, separate tiled RGBA and
-soil-background previews, JSON recipe and proposed `.unitdef.lua` values.
-**Create Track Preview Scene** makes a separate scene containing evaluated model
-copies above three decoded repeats; render its camera to inspect it. It does not
-modify the original hierarchy, vertex AO, materials or source GLB.
+G=opacity, B=0), a raw contact PNG and a JSON recipe. Proposed UnitDef values
+are in the recipe at `tracks.unitdef`. The source hierarchy, vertex AO, materials
+and source GLB are not modified.
 
 This first version uses contact geometry and subtle seeded soil breakup. It reads
 the imported GLB's `tex1`/`tex2` extras and queries external files throughout the
@@ -54,7 +52,7 @@ meta-workspace. Copy only the encoded BMP into the game's `bitmaps/tracks/` and
 apply the proposed values to the exact runtime UnitDef when integration is wanted.
 `trackstretch=repeat_length/full_padded_width`; `trackstrength` controls lifetime.
 Off-center contacts need image recentering for integration because UnitDefs have
-no lateral track offset. Blender previews leave rendered BAR validation pending.
+no lateral track offset. Rendered BAR validation remains pending.
 
 From the meta-workspace, test math/encoding with `python -B -m unittest discover -s
 OBJ2S3O/tests -v` (NumPy required outside Blender), and run the real Stout trial:
@@ -63,8 +61,7 @@ OBJ2S3O/tests -v` (NumPy required outside Blender), and run the real Stout trial
 & 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python OBJ2S3O/tests/blender_track_integration.py -- --output OBJ2S3O/dist/track_trial/armstump
 ```
 
-The trial preserves the supplied private GLB and saves the recipe, authoring
-blend and separate rendered preview. Its output BMP is 185 × 256 for the current
+The trial preserves the supplied private GLB and saves the track bundle. Its output BMP is 185 × 256 for the current
 Stout contact geometry. No game texture or UnitDef is changed.
 
 ## Blender MCP workflow
@@ -170,7 +167,7 @@ Output consists of:
 
 The default filename uses full plate dimensions divided by 16, X then Z, including automatically estimated footprints. A 3×3 footprint suggests `<model>_6_6_aoplane.png`. Imported GLBs save beside their source; native models default beside the saved blend file. You can choose a different filename, and explicit operator `filepath` arguments are preserved.
 
-Plate alpha represents **darkness**, the inverse of vertex AO alpha. Balancing follows the old OBJ2S3O convention, including a maximum opacity of 223/255 before edge fading. PNG UVs follow engine `+X, -Z`; `s3ocompat=true` is handled with a 180-degree image rotation. Do not additionally flip the source PNG. The plate is centered on the model root and uses **Ground Height**.
+Plate alpha represents **darkness**, the inverse of vertex AO alpha. Balancing follows the old OBJ2S3O convention, including a maximum opacity of 223/255 before edge fading. The baker applies the `s3ocompat` conversion and a vertical image flip before saving the PNG for engine `+X, -Z` UVs. Do not additionally flip the source PNG. The plate is centered on the model root and uses **Ground Height**.
 
 BAR's incremental AO widgets can discover size-named PNGs in `unittextures/decals` (units) or `unittextures/decals_features` (features). The model stem must match the model or definition name. Custom filenames require explicit decal parameters. This add-on does not modify game content. Vertex-alpha AO requires a renderer that interprets that channel as AO; ordinary glTF material viewers do not give alpha this meaning.
 
@@ -198,7 +195,7 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
-- **0.3.0:** add Vehicle Track contact projection, fixed 256-pixel image height, 10%-each-side artist gutters, deterministic Recoil BMP encoding, external material provenance, separate preview scenes and proposed UnitDef values. Footprint baking and material-normal transfer are not implemented.
+- **0.3.0:** add Vehicle Track contact projection, fixed 256-pixel image height, 10%-each-side artist gutters, deterministic Recoil BMP encoding, external material provenance and proposed UnitDef values. Footprint baking and material-normal transfer are not implemented.
 - **0.2.0:** add a Wreck Generation subpanel backed by the `bar-generate-wrecks` skill in BAR-Dev-MCP; generate separate editable scenes and GLB/blend/manifest bundles. Export only the active scene and exclude internal wreck settings. Game-definition application and continuous wreck-red material integration remain separate review steps; vertex-alpha AO rendering remains deferred.
 - **0.1.3:** include full X/Z decal sizes in default plate filenames, including automatic footprint estimates; preserve explicitly chosen paths.
 - **0.1.2:** use a 0.001 Euclidean position tolerance, including neighboring spatial cells and transitive groups; preserve shared AO across GLB material primitives.

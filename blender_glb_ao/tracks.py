@@ -14,6 +14,8 @@ import zlib
 
 import numpy as np
 
+TRACK_BUNDLE_OUTPUTS = frozenset({'bmp', 'contact'})
+
 
 def clipped_contact(triangles, ceiling):
     triangles = np.asarray(triangles, dtype=np.float64)
@@ -184,19 +186,8 @@ def save_bundle(filepath, projection, encoded, metadata):
     if path.suffix.lower() != '.bmp' or not re.fullmatch(r'[a-z0-9_]+', path.stem):
         raise ValueError('Choose a .bmp filename with a lowercase letter/digit/underscore basename')
     path.parent.mkdir(parents=True, exist_ok=True)
-    decoded = decode_track(encoded)
-    outputs = {'bmp': path, 'decoded': path.with_name(path.stem + '_decoded.png'),
-               'tiled': path.with_name(path.stem + '_tiled.png'),
-               'tiled_preview': path.with_name(path.stem + '_tiled_preview.png'),
-               'contact': path.with_name(path.stem + '_contact.png'),
-               'unitdef': path.with_suffix('.unitdef.lua')}
+    outputs = {'bmp': path, 'contact': path.with_name(path.stem + '_contact.png')}
     write_bmp(outputs['bmp'], encoded)
-    write_png(outputs['decoded'], decoded)
-    write_png(outputs['tiled'], np.tile(decoded, (1, 3, 1)))
-    tiled = np.tile(decoded, (1, 3, 1)).astype(float)
-    alpha = tiled[:, :, 3:4] / 255
-    matte = tiled[:, :, :3] * alpha + np.array([177, 161, 132]) * (1 - alpha)
-    write_png(outputs['tiled_preview'], np.rint(matte).astype(np.uint8))
     mask = np.empty((*projection['coverage'].shape, 4), dtype=np.uint8)
     mask[:, :, :3] = 255
     mask[:, :, 3] = np.rint(projection['coverage'] * 255).astype(np.uint8)
@@ -204,12 +195,6 @@ def save_bundle(filepath, projection, encoded, metadata):
     fragment = {'leavetracks': True, 'tracktype': path.stem, 'trackwidth': projection['width'],
                 'trackoffset': projection['offset'], 'trackstretch': projection['length'] / projection['width'],
                 'trackstrength': metadata['settings']['lifetime']}
-    lua = ['-- Proposed UnitDef values; copy the BMP into bitmaps/tracks/ first.',
-           '-- trackstrength controls lifetime. Runtime orientation/offset still need validation.', 'return {']
-    for key, value in fragment.items():
-        literal = json.dumps(value) if isinstance(value, (str, bool)) else f'{value:.9g}'
-        lua.append(f'    {key} = {literal},')
-    outputs['unitdef'].write_text('\n'.join([*lua, '}', '']), encoding='utf-8')
     report = {'schema': 'bar.ground-decals', 'version': 1, 'mode': 'tracks', **metadata,
               'projection': {key: projection[key] for key in ('bounds', 'sample_height_range')},
               'tracks': {'width': projection['width'], 'repeat_length': projection['length'],
@@ -218,7 +203,7 @@ def save_bundle(filepath, projection, encoded, metadata):
                           for key, file in outputs.items()},
               'stages': {'projection': {'status': 'passed', 'scope': 'mathematical contact projection'},
                          'encoding': {'status': 'passed', 'scope': 'generated RGB data'},
-                         'blender_preview': {'status': 'pending'},
+                         'blender_preview': {'status': 'not_applicable', 'reason': 'Track preview scene is not generated'},
                          'runtime': {'status': 'pending', 'reason': 'Blender-only authoring; no game trial'}}}
     report['projection'].update(image_size=[encoded.shape[1], encoded.shape[0]],
         gutter_each_side=projection['gutter_each_side'], lateral_center=projection['lateral_center'])

@@ -515,10 +515,12 @@ def bake_plate(context, settings, filepath):
             image.pixels.foreach_get(pixels)
             visibility = pixels.reshape((resolution, resolution, 4))[:, :, :3].mean(axis=2)
             rgba = plate_pixels(visibility, width, depth)
-            # Legacy plate UVs are engine (+X, -Z). In S3O-compatible source
-            # space these are Blender (-X, -Y); default GLB uses (+X, +Y).
+            # Apply the existing model compatibility conversion first.
             if s3o_compatible(settings, original_scene):
                 rgba = rgba[::-1, ::-1]
+            # The ground-decal PNG needs the opposite vertical orientation
+            # from the baked image in both model compatibility modes.
+            rgba = rgba[::-1, :]
             image.pixels.foreach_set(rgba.ravel())
             image.file_format = 'PNG'
             image.filepath_raw = filepath

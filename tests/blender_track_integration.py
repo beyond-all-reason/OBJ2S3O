@@ -1,7 +1,7 @@
 """Blender 5.2 --background --factory-startup --disable-autoexec --python this_file.
 
 Uses armstump without modifying it. Optional -- --output <folder> retains a
-generated bundle, preview blend and render; otherwise use a temporary folder.
+generated bundle; otherwise use a temporary folder.
 """
 import argparse
 import hashlib
@@ -134,7 +134,10 @@ try:
             return self
     addon.track_ui.TRACK_PT_panel.draw(SimpleNamespace(layout=Layout()), bpy.context)
     print('PASS: panel controls bind registered properties/operators after generation')
-    print('PASS: actual operator writes valid BMP/PNG/JSON/Lua, preserves source, state, materials, geometry and vertex AO')
+    assert set(report['outputs']) == {'bmp', 'contact'}
+    assert set(report['tracks']['unitdef']) == {'leavetracks', 'tracktype', 'trackwidth', 'trackoffset', 'trackstretch', 'trackstrength'}
+    assert {p.name for p in folder.glob(filepath.stem + '*')} == {filepath.name, filepath.stem + '_contact.png', filepath.stem + '.json'}
+    print('PASS: actual operator writes BMP/contact/JSON and preserves source, state, materials, geometry and vertex AO')
     print('PASS: GLB tex1/tex2 metadata resolves external textures and records the verified novelpbr normal map')
     with tempfile.TemporaryDirectory(prefix='bar_track_export_check_') as export_folder:
         exported_path = Path(export_folder) / 'authoring_export.glb'
@@ -145,41 +148,6 @@ try:
     assert source.read_bytes() == source_bytes
     assert signature() == before
     print('PASS: new GLB export excludes track UI state and retains the original source')
-    # Failure after preview geometry/material creation must clean every scratch datablock.
-    kinds = ('objects', 'scenes', 'meshes', 'materials', 'worlds', 'cameras', 'lights', 'images')
-    blocks_before = {kind: set(getattr(bpy.data, kind)) for kind in kinds}
-    manifest_path = Path(settings.manifest)
-    manifest_bytes = manifest_path.read_bytes()
-    broken = json.loads(manifest_bytes)
-    broken['outputs']['tiled']['path'] = str(folder / 'missing_preview.png')
-    manifest_path.write_text(json.dumps(broken))
-    try:
-        try:
-            addon.track_ui.create_preview_scene(bpy.context)
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError('Expected missing preview image failure')
-    finally:
-        manifest_path.write_bytes(manifest_bytes)
-    assert {kind: set(getattr(bpy.data, kind)) for kind in kinds} == blocks_before
-    assert bpy.context.scene == scene
-    assert signature() == before
-    print('PASS: failed preview cleans scratch meshes, materials, scene, images and world')
-    bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'armstump_track_authoring.blend'))
-    assert bpy.ops.glb_ao.preview_track() == {'FINISHED'}
-    preview = bpy.context.scene
-    assert preview != scene
-    assert len([o for o in preview.objects if o.name.startswith('Preview ')]) == len(targets)
-    assert signature() == before
-    preview.render.filepath = str(folder / 'armstump_track_preview.png')
-    bpy.ops.render.render(write_still=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'armstump_track_preview.blend'))
-    assert source.read_bytes() == source_bytes
-    report['stages']['blender_preview'] = {'status': 'passed', 'scope': 'Blender render completed',
-        'evidence': str(folder / 'armstump_track_preview.png')}
-    Path(settings.manifest).write_text(json.dumps(report, indent=2) + '\n')
-    print('PASS: separate evaluated Blender preview scene rendered; source untouched')
     print('TRACK_TRIAL', json.dumps({'outputs': str(folder), 'source_sha256': hashlib.sha256(source_bytes).hexdigest(),
                                    'width': report['tracks']['width'], 'repeat': report['tracks']['repeat_length'],
                                    'stretch': report['tracks']['unitdef']['trackstretch']}))

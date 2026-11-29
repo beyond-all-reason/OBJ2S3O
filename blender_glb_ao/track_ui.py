@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
-from mathutils import Matrix, Vector
+from mathutils import Matrix
 
 from . import baking, tracks
 
@@ -137,8 +137,8 @@ class TRACK_OT_bake(TrackOperator, bpy.types.Operator, ExportHelper):
     bl_idname = 'glb_ao.bake_track'
     bl_label = 'Generate Vehicle Track BMP'
     bl_description = ('Project all visible model surfaces below Ground Height + Contact Height, '
-                      'join the full contact repeat and save a Recoil RGB BMP, decoded and tiled PNGs, '
-                      'raw contact mask, recipe and proposed UnitDef values. Does not update the GLB or game')
+                      'join the full contact repeat and save a Recoil RGB BMP, raw contact mask, '
+                      'recipe and proposed UnitDef values. Does not update the GLB or game')
     filename_ext = '.bmp'
     filter_glob: StringProperty(default='*.bmp', options={'HIDDEN'})
 
@@ -154,131 +154,6 @@ class TRACK_OT_bake(TrackOperator, bpy.types.Operator, ExportHelper):
     def run(self, context):
         bake_track(context, self.filepath)
         self.report({'INFO'}, context.scene.glb_tracks.summary)
-        return {'FINISHED'}
-
-
-def _create_preview_scene(context):
-    """Separate evaluated model copies above three decoded repeats, on neutral soil."""
-    original = context.scene
-    manifest = Path(bpy.path.abspath(original.glb_tracks.manifest))
-    report = json.loads(manifest.read_text(encoding='utf-8'))
-    triangles, targets, basis, _ = model_triangles(context)
-    if hashlib.sha256(triangles.tobytes()).hexdigest() != report['sources']['evaluated_triangles_sha256']:
-        raise ValueError('The evaluated model or forward convention changed; generate the track again')
-    if original.glb_ao.ground_z != report['settings']['ground']:
-        raise ValueError('Ground Height changed; generate the track again')
-    scene = bpy.data.scenes.new(manifest.stem + ' Track Preview')
-    scene.render.engine = 'CYCLES'
-    scene.cycles.samples = 16
-    scene.render.resolution_x, scene.render.resolution_y = 1000, 900
-    scene.render.resolution_percentage = 100
-    scene.view_settings.view_transform = 'Standard'
-    scene.world = bpy.data.worlds.new('Track Preview World')
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.25, 0.25, 0.25, 1)
-    created = []
-
-    def material(name, color):
-        mat = bpy.data.materials.new(name)
-        mat.diffuse_color = color
-        mat.use_nodes = True
-        mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = color
-        return mat
-
-    def plane(name, x0, x1, y0, y1, z, mat):
-        mesh = bpy.data.meshes.new(name)
-        mesh.from_pydata([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [], [(0, 1, 2, 3)])
-        uv = mesh.uv_layers.new()
-        for item, value in zip(uv.data, ((0, 1), (0, 0), (1, 0), (1, 1))):
-            item.uv = value
-        obj = bpy.data.objects.new(name, mesh)
-        scene.collection.objects.link(obj)
-        mesh.materials.append(mat)
-        created.append(obj)
-        return obj
-
-    try:
-        body = material('Track Preview Model', (0.16, 0.21, 0.26, 1))
-        depsgraph = context.evaluated_depsgraph_get()
-        for obj in targets:
-            evaluated = obj.evaluated_get(depsgraph)
-            mesh = bpy.data.meshes.new_from_object(evaluated, depsgraph=depsgraph)
-            copy = bpy.data.objects.new('Preview ' + obj.name, mesh)
-            scene.collection.objects.link(copy)
-            copy.matrix_world = basis @ evaluated.matrix_world
-            mesh.materials.clear()
-            mesh.materials.append(body)
-            created.append(copy)
-        width, length = report['tracks']['width'], report['tracks']['repeat_length']
-        low, high = report['projection']['bounds']['forward']
-        ground = report['settings']['ground']
-        soil = material('Track Preview Soil', (0.35, 0.30, 0.22, 1))
-        plane('Soil', -width * 2, width * 2, low - 2.5 * length, high + 0.5 * length, ground - 0.04, soil)
-        mat = material('Decoded Track (three repeats)', (1, 1, 1, 1))
-        nodes, links = mat.node_tree.nodes, mat.node_tree.links
-        image_node = nodes.new('ShaderNodeTexImage')
-        # A fresh datablock sees regenerated pixels without reloading an image
-        # the artist may already have open with unsaved edits.
-        image_node.image = bpy.data.images.load(report['outputs']['tiled']['path'], check_existing=False)
-        image_node.extension = 'EXTEND'
-        shader = nodes.get('Principled BSDF')
-        links.new(image_node.outputs['Color'], shader.inputs['Base Color'])
-        links.new(image_node.outputs['Alpha'], shader.inputs['Alpha'])
-        right_min, right_max = report['projection']['bounds']['right']
-        plane('Decoded Track Strip', right_min, right_max, low - 2 * length, high, ground - 0.02, mat)
-        light_data = bpy.data.lights.new('Track Preview Sun', 'SUN')
-        light_data.energy = 3
-        light = bpy.data.objects.new('Track Preview Sun', light_data)
-        scene.collection.objects.link(light)
-        light.rotation_euler = (0.4, -0.5, -0.4)
-        created.append(light)
-        camera_data = bpy.data.cameras.new('Track Preview Camera')
-        camera_data.type = 'ORTHO'
-        camera_data.ortho_scale = max(3.5 * length, 3.0 * width)
-        camera = bpy.data.objects.new('Track Preview Camera', camera_data)
-        scene.collection.objects.link(camera)
-        camera.location = (width * 1.7, length * 0.5, length * 2.6)
-        target = Vector((0, -length * 0.75, ground))
-        camera.rotation_euler = (target - camera.location).to_track_quat('-Z', 'Y').to_euler()
-        scene.camera = camera
-        created.append(camera)
-        scene['bar_track_preview_manifest'] = str(manifest)
-        scene.glb_tracks.manifest = str(manifest)
-        scene.glb_tracks.summary = 'Decoded texture preview; rendered BAR validation pending'
-        context.window.scene = scene
-        return scene
-    except Exception:
-        context.window.scene = original
-        for obj in created:
-            bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.scenes.remove(scene)
-        raise
-
-
-def create_preview_scene(context):
-    original = context.scene
-    kinds = ('objects', 'scenes', 'meshes', 'materials', 'worlds', 'cameras', 'lights', 'images')
-    before = {kind: set(getattr(bpy.data, kind)) for kind in kinds}
-    try:
-        return _create_preview_scene(context)
-    except Exception:
-        context.window.scene = original
-        for kind in kinds:
-            collection = getattr(bpy.data, kind)
-            for block in set(collection) - before[kind]:
-                collection.remove(block)
-        raise
-
-
-class TRACK_OT_preview(TrackOperator, bpy.types.Operator):
-    bl_idname = 'glb_ao.preview_track'
-    bl_label = 'Create Track Preview Scene'
-    bl_description = ('Create a separate scene with evaluated model copies above three decoded track repeats '
-                      'on neutral soil. Source objects remain intact. Render its camera to inspect alignment; '
-                      'this preview does not simulate Recoil track emission')
-
-    def run(self, context):
-        create_preview_scene(context)
         return {'FINISHED'}
 
 
@@ -306,12 +181,9 @@ class TRACK_PT_panel(bpy.types.Panel):
             layout.label(text=settings.summary)
         if settings.manifest:
             layout.prop(settings, 'manifest')
-            row = layout.row()
-            row.enabled = context.scene.glb_ao.root is not None
-            row.operator('glb_ao.preview_track')
 
 
-CLASSES = (TrackSettings, TRACK_OT_bake, TRACK_OT_preview, TRACK_PT_panel)
+CLASSES = (TrackSettings, TRACK_OT_bake, TRACK_PT_panel)
 
 
 def register():

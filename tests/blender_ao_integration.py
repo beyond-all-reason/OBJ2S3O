@@ -364,7 +364,11 @@ with tempfile.TemporaryDirectory(prefix='bar_ao_integration_') as folder:
         y, x = np.indices(alpha.shape)
         centroids.append(((x * alpha).sum() / alpha.sum(), (y * alpha).sum() / alpha.sum()))
         bpy.data.images.remove(image)
-    assert centroids[0][0] > 64 and centroids[0][1] > 64, centroids
+    # Blender's reloaded image buffer has a bottom-up row order. The extra
+    # PNG vertical flip puts the +X/+Y occluder in the lower-right quadrant
+    # for normal GLBs and the upper-left for S3O-compatible models.
+    assert centroids[0][0] > 64 and centroids[0][1] < 63, centroids
+    assert centroids[1][0] < 63 and centroids[1][1] > 64, centroids
     assert np.allclose(np.array(centroids[0]) + np.array(centroids[1]), [127, 127], atol=0.01), centroids
     del scene['s3ocompat']
     print('PASS: 128px asymmetric plate orientation in both s3ocompat modes')
