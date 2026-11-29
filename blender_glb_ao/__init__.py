@@ -2,7 +2,7 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 3, 1),
+    'version': (0, 3, 2),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
     'description': 'Bake vertex AO, ground plates and vehicle tracks; generate Armada GLB wreck bundles',
@@ -34,45 +34,75 @@ from . import baking, tracks, track_ui, wreck_ui
 
 
 class GLBAOSettings(bpy.types.PropertyGroup):
-    root: PointerProperty(name='Model Root', type=bpy.types.Object)
-    color_attribute: StringProperty(name='Color Attribute', default='COLOR_0')
+    root: PointerProperty(name='Model Root', type=bpy.types.Object,
+        description='Top object of the model to bake or export. The tool uses visible, render-enabled mesh objects '
+                    'in this hierarchy, including the root if it is a mesh. Load a GLB or use the active hierarchy to set it')
+    color_attribute: StringProperty(name='Color Attribute', default='COLOR_0',
+        description='Name of the mesh color attribute that receives AO in its alpha channel. Existing RGB is preserved; '
+                    'if missing, the active color attribute is copied or white is created. The new GLB exporter writes it as COLOR_0')
     source_axes: EnumProperty(name='File Axes', items=[
         ('RECOIL', 'Recoil / Blender Z Up', 'For Recoil files exported with +Y Up disabled'),
-        ('GLTF', 'Standard glTF Y Up', 'For ordinary glTF files')], default='RECOIL')
+        ('GLTF', 'Standard glTF Y Up', 'For ordinary glTF files')], default='RECOIL',
+        description='Choose the coordinate convention of the GLB before loading it. Use Recoil for BAR models exported '
+                    'with +Y Up disabled; use standard glTF for ordinary Y-up files. The choice controls how the model is imported')
     unit_type: EnumProperty(name='Unit Type', items=[
         ('BUILDING', 'Building', 'Ground blocker twice the model width and depth'),
         ('MOBILE', 'Mobile', 'Model-size blocker lowered by half the maximum horizontal dimension'),
-        ('FLYING', 'Flying', 'No ground blocker')], default='MOBILE')
+        ('FLYING', 'Flying', 'No ground blocker')], default='MOBILE',
+        description='Choose the temporary ground blocker used for vertex AO. Building places a broad blocker at Ground Height; '
+                    'Mobile lowers a model-sized blocker; Flying uses none. The blocker is not exported and does not affect plate baking')
     distance: FloatProperty(name='Ray Distance', default=128, min=0.001, soft_max=512,
-                            description='AO radius in model world units')
+                            description='How far AO rays search for nearby surfaces, in model world units. '
+                                        'Larger values include more distant occluders and produce broader shading; smaller values emphasize local creases')
     samples: IntProperty(name='Ray Samples', default=1024, min=1024, soft_max=8192, max=1048576,
-                         description='Minimum AO rays per vertex corner or plate texel, per pose; '
-                                     'at least 1024, rounded up to multiples of 128')
-    minimum: FloatProperty(name='Minimum Brightness', default=0, min=0, max=1)
-    gain: FloatProperty(name='Gain', default=1, min=0, soft_max=2)
-    bias: FloatProperty(name='Bias', default=0.05, min=-1, max=1)
+                         description='Minimum rays per vertex corner or plate pixel for each sampled pose. '
+                                     'More rays reduce noise but take longer. The minimum is 1024; requests are rounded up to a multiple of 128')
+    minimum: FloatProperty(name='Minimum Brightness', default=0, min=0, max=1,
+        description='Darkest allowed vertex AO after Gain and Bias. Raise it to keep deep creases from becoming completely black; '
+                    '0 allows black and 1 makes all vertex AO white. This does not control the ground plate')
+    gain: FloatProperty(name='Gain', default=1, min=0, soft_max=2,
+        description='Multiply vertex AO brightness after averaging the sampled poses. Values above 1 brighten the result; '
+                    'values below 1 darken it. Bias is added afterward and the result is clamped to Minimum Brightness and 1')
+    bias: FloatProperty(name='Bias', default=0.05, min=-1, max=1,
+        description='Add this amount to vertex AO brightness after Gain. A positive bias lifts shadows; a negative bias darkens them. '
+                    'The result is clamped to Minimum Brightness and 1')
     ground_z: FloatProperty(name='Ground Height', default=0,
-                            description='Ground level in model-root coordinates')
-    walk: BoolProperty(name='Average Walk Cycle', default=False)
+                            description='Height of the ground plane in model-root coordinates. '
+                                        'Used for the vertex AO blocker, ground plate, track projection and wreck ground contact; '
+                                        'set it to the level where the model meets the ground')
+    walk: BoolProperty(name='Average Walk Cycle', default=False,
+        description='Bake vertex AO over several poses and average the results, useful for moving legs and other animated parts. '
+                    'Choose the cycle range and sampling below. Ground plates use the current pose and are not walk-averaged')
     animation_object: PointerProperty(name='Animation Object', type=bpy.types.Object,
-                                      description='Armature or object owning the selected Action')
+                                      description='Armature or animated object that owns the Action Override. '
+                                                  'Select this when choosing a different Action to bake; other objects keep their current animation')
     action: PointerProperty(name='Action Override', type=bpy.types.Action,
-                           description='Optional. Empty uses the current Actions and NLA timeline')
-    frame_start: IntProperty(name='First Frame', default=1)
-    frame_end: IntProperty(name='Closing Frame (Excluded)', default=31)
+                           description='Optional Action to use temporarily for the Animation Object during walk averaging. '
+                                       'Leave empty to use the current Actions and NLA timeline. Original animation settings are restored afterward')
+    frame_start: IntProperty(name='First Frame', default=1,
+        description='First frame included in the walk-cycle AO average. Choose the beginning of the repeating cycle, excluding transitions')
+    frame_end: IntProperty(name='Closing Frame (Excluded)', default=31,
+        description='End of the walk-cycle range, excluded from the average. Set this to the frame where the first pose repeats '
+                    'so that pose is not counted twice')
     sampling: EnumProperty(name='Sampling', items=[
         ('FRAMES', 'Every Frame', 'Time average over every integer frame, excluding the closing pose'),
-        ('KEYS', 'Keyframes Only', 'Equal-weight average of Action keys in the cycle')], default='FRAMES')
+        ('KEYS', 'Keyframes Only', 'Equal-weight average of Action keys in the cycle')], default='FRAMES',
+        description='Choose which poses contribute to walk AO. Every Frame includes in-between motion and works with NLA or '
+                    'procedural animation; Keyframes Only equally weights Action key times in the selected range')
     footprint_x: IntProperty(name='Footprint X', default=0, min=0,
-                             description='16-unit gameplay squares; 0 automatically fits this axis to the current model bounds')
+                             description='Gameplay footprint along X, in 16-world-unit squares, used to size the ground plate. '
+                                         'Enter the known footprint or use 0 to estimate this axis from the current visible model bounds')
     footprint_y: IntProperty(name='Footprint Z', default=0, min=0,
-                             description='16-unit gameplay squares; 0 automatically fits this axis to the current model bounds')
+                             description='Gameplay footprint along engine Z, in 16-world-unit squares, used to size the ground plate. '
+                                         'Enter the known footprint or use 0 to estimate this axis from the current visible model bounds')
     resolution: EnumProperty(name='Resolution', items=[
         ('64', '64 × 64', 'Use 64 pixels per side', 0),
         ('128', '128 × 128', 'Use 128 pixels per side', 1),
         ('256', '256 × 256', 'Use 256 pixels per side', 2),
         ('AUTO', 'Automatic', '128 pixels per side; 256 when both footprint axes are at least 8 squares', 3),
-    ], default='AUTO', description='Plate image size; Automatic uses the resolved gameplay footprint')
+    ], default='AUTO', description='Pixel dimensions of the square ground AO plate. Automatic chooses 128 × 128, '
+        'or 256 × 256 when both resolved footprint axes are at least 8 squares. Choose a fixed size to override it; '
+        'this changes image detail, not the plate\'s world size')
 
 
 class SafeOperator:

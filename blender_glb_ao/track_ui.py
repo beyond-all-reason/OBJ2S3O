@@ -15,26 +15,43 @@ from . import baking, tracks
 
 class TrackSettings(bpy.types.PropertyGroup):
     source_normal: StringProperty(name='Source Normal Map', subtype='FILE_PATH',
-        description='Optional verified external normal map recorded in the recipe; geometry-only tracks do not sample it')
+        description='Optional path to a verified external normal map for the source model. Its path and hash are recorded '
+                    'in the recipe for reference; this geometry-only track generator does not sample the map or transfer its detail')
     contact_height: FloatProperty(name='Contact Height', default=1, min=0.001,
-        description='Include upward-projected surfaces strictly below Ground Height + this many world units')
+        description='Height above Ground Height within which geometry is considered for the track contact. '
+                    'The tool projects visible surfaces strictly below this limit and keeps the lowest upward hit; '
+                    'raise it if contact geometry is missed, lower it to exclude higher parts')
     forward_axis: EnumProperty(name='Forward', items=[
         ('AUTO', 'From Model Convention', '+Y for s3ocompat, -Y otherwise; verify using an asymmetric model'),
         ('POS_Y', '+Y', 'Model-root +Y is forward and +X is right'),
-        ('NEG_Y', '-Y', 'Model-root -Y is forward and -X is right')], default='AUTO')
+        ('NEG_Y', '-Y', 'Model-root -Y is forward and -X is right')], default='AUTO',
+        description='Choose which model-root direction points forward so the track image has the intended orientation. '
+                    'The automatic convention uses +Y for s3ocompat and -Y otherwise. Verify the result with asymmetric geometry')
     padding_percent: FloatProperty(name='Padding Each Side (%)', default=10, min=0, max=100,
-        description='Expand image Y by this percent of the contact span on EACH side; output height is 256 pixels')
-    brightness: FloatProperty(name='Soil Brightness', default=0.75, min=0, max=1)
-    opacity: FloatProperty(name='Opacity', default=0.75, min=0, max=1)
+        description='Add empty space to each side of the contact across the track, as a percentage of the contact span. '
+                    'For example, 10 adds a 10% gutter on both sides. The image remains 256 pixels high, so larger gutters leave fewer pixels for the contact')
+    brightness: FloatProperty(name='Soil Brightness', default=0.75, min=0, max=1,
+        description='Base brightness encoded in the track BMP for the game to tint. Higher values produce a brighter track; '
+                    'Soil Breakup adds variation. This changes the texture, while Track Lifetime Strength controls how long tracks remain')
+    opacity: FloatProperty(name='Opacity', default=0.75, min=0, max=1,
+        description='Maximum opacity encoded for the projected contact. Lower values make the track more transparent; '
+                    'zero makes it invisible. Contact coverage and Soil Breakup also affect the final opacity')
     breakup: FloatProperty(name='Soil Breakup', default=0.15, min=0, max=1,
-        description='Seeded variation only; does not invent tread lugs or transfer material textures')
-    seed: IntProperty(name='Soil Seed', default=0, min=0)
+        description='Amount of seeded brightness and opacity variation in the projected contact. '
+                    'Increase for a less uniform soil imprint; zero removes the breakup. It does not invent tread lugs or copy material textures')
+    seed: IntProperty(name='Soil Seed', default=0, min=0,
+        description='Choose a repeatable variation of the soil breakup. Change the number for a different pattern; '
+                    'the same seed and settings reproduce the same image')
     seam_blend: FloatProperty(name='Seam Blend', default=0.08, min=0.01, max=0.25, subtype='FACTOR',
-        description='Fraction of each longitudinal edge blended to join the full contact projection')
+        description='Fraction of each end of the image blended to make the full contact projection repeat more smoothly '
+                    'along the travel direction. Increase to soften the join over a wider area, at the cost of changing more of the contact')
     lifetime: FloatProperty(name='Track Lifetime Strength', default=6, min=0.01,
-        description='Proposed UnitDef trackstrength; affects lifetime, not encoded darkness')
-    manifest: StringProperty(name='Last Track Manifest', subtype='FILE_PATH')
-    summary: StringProperty(name='Track Result')
+        description='Suggested UnitDef trackstrength recorded in the recipe. It controls how long the track lasts in game; '
+                    'it does not change the brightness or opacity encoded in the BMP')
+    manifest: StringProperty(name='Last Track Manifest', subtype='FILE_PATH',
+        description='Path to the JSON recipe from the last generated track, including source information, '
+                    'physical dimensions and proposed UnitDef values')
+    summary: StringProperty(name='Track Result', description='Dimensions and proposed stretch from the most recent track generation')
 
 
 def model_triangles(context):
@@ -136,9 +153,10 @@ class TrackOperator:
 class TRACK_OT_bake(TrackOperator, bpy.types.Operator, ExportHelper):
     bl_idname = 'glb_ao.bake_track'
     bl_label = 'Generate Vehicle Track BMP'
-    bl_description = ('Project all visible model surfaces below Ground Height + Contact Height, '
-                      'join the full contact repeat and save a Recoil RGB BMP, raw contact mask, '
-                      'recipe and proposed UnitDef values. Does not update the GLB or game')
+    bl_description = ('Project the visible model geometry near the ground into one repeating track image. '
+                      'Choose a destination for the Recoil data BMP; a raw contact PNG and JSON recipe with proposed '
+                      'UnitDef values are saved alongside it. Inspect the result and validate it in game. '
+                      'The source GLB and game files are not changed')
     filename_ext = '.bmp'
     filter_glob: StringProperty(default='*.bmp', options={'HIDDEN'})
 

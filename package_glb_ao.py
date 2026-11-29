@@ -4,7 +4,7 @@ import zipfile
 
 root = Path(__file__).resolve().parent
 package = root / 'blender_glb_ao'
-destination = root / 'dist' / 'bar_glb_ao_v0.3.1.zip'
+destination = root / 'dist' / 'bar_glb_ao_v0.3.2.zip'
 destination.parent.mkdir(exist_ok=True)
 with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
     for name in ('__init__.py', 'glb.py', 'baking.py', 'tracks.py', 'track_ui.py', 'wreck_ui.py', 'README.md', 'LICENSE'):

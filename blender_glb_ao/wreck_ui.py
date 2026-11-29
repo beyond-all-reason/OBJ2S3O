@@ -30,27 +30,59 @@ def helpers(workspace):
 
 
 class WreckSettings(bpy.types.PropertyGroup):
-    workspace: StringProperty(name='Meta-workspace', subtype='DIR_PATH')
+    workspace: StringProperty(name='Meta-workspace', subtype='DIR_PATH',
+        description='Choose the root folder containing the BAR-Dev-MCP and game checkouts, not a unit folder. '
+                    'Inspection uses it to find the unit script, model and textures. Wreck tools use the checkout '
+                    'when available, otherwise the snapshot bundled with the add-on')
     python_executable: StringProperty(name='Preflight Python', default='python',
-        description='External Python with pcpp; Blender itself need not install compiler dependencies')
-    unit: StringProperty(name='Unit ID', default='armstump')
+        description='Python 3.11 or newer with pcpp installed, used to inspect the unit script outside Blender. '
+                    'Use python if it is on your system PATH, or choose the full path to an interpreter. '
+                    'Not needed when you provide an Inspection Manifest')
+    unit: StringProperty(name='Unit ID', default='armstump',
+        description='The game unit identifier, such as armstump, used to find the matching script, definition '
+                    'and intact model. Inspect again after changing it; the inspection and source scene must match')
     manifest_path: StringProperty(name='Inspection Manifest', subtype='FILE_PATH',
-        description='Optional JSON from inspect_wreck.py; useful when preflight runs outside Blender')
-    output_folder: StringProperty(name='Wreck Output Folder', subtype='DIR_PATH')
+        description='Optional inspection JSON produced by inspect_wreck.py outside Blender. Leave empty to run '
+                    'inspection using Preflight Python. The manifest must belong to the Unit ID above')
+    output_folder: StringProperty(name='Wreck Output Folder', subtype='DIR_PATH',
+        description='Choose a staging folder for the finished wreck bundle. Export writes the dead GLB, an editable '
+                    'Blender file, a manifest and an integration proposal here. Review the result before adding '
+                    'anything to the game')
     seed: IntProperty(name='Seed Override', default=-1, min=-1,
-        description='-1 selects a stable seed derived from the unit ID; nonnegative values override it')
-    rotation_degrees: FloatProperty(name='Rotation Limit (degrees)', default=6, min=0, max=45)
+        description='Controls the repeatable random damage pattern. At -1, use the seed from inspection '
+                    '(normally derived from the unit ID); enter a nonnegative number to try another variation. '
+                    'The same seed and settings produce the same damage')
+    rotation_degrees: FloatProperty(name='Rotation Limit (degrees)', default=6, min=0, max=45,
+        description='Maximum random rotation in degrees on each axis for surviving pieces, to make the wreck '
+                    'look disturbed. The base stays fixed; zero disables these rotations. Confirmed Death Final '
+                    'Pose uses the authored pose and skips random rotations')
     displacement_fraction: FloatProperty(name='Displacement Fraction', default=.01, min=0, max=.1,
-        description='Maximum displacement-vector length as a fraction of the intact largest dimension')
-    patch_coverage: FloatProperty(name='Team-color Damage Coverage', default=.5, min=0, max=1, subtype='FACTOR')
-    patch_scale_fraction: FloatProperty(name='Patch Size Fraction', default=.18, min=.001, max=2)
+        description='Maximum distance the surface can be pushed, relative to the intact model\'s largest dimension. '
+                    'For example, 0.01 allows up to 1% of that dimension. Increase for more deformation; '
+                    'ground-contact vertices stay in place and nearby movement is reduced')
+    patch_coverage: FloatProperty(name='Team-color Damage Coverage', default=.5, min=0, max=1, subtype='FACTOR',
+        description='Target fraction of painted surface affected by coherent damage patches that reduce the red '
+                    'team-color channel. Higher values cover more of the painted area; zero disables the effect. '
+                    'Actual coverage is approximate and depends on the mesh')
+    patch_scale_fraction: FloatProperty(name='Patch Size Fraction', default=.18, min=.001, max=2,
+        description='Approximate scale of the team-color damage pattern relative to the intact model\'s largest '
+                    'dimension. Smaller values create finer patches; larger values create broader areas. '
+                    'Inspect the result because mesh density affects the visible detail')
     pose_mode: EnumProperty(name='Source Pose', items=[
-        ('DEFAULT', 'Default Pose', 'No bot collapse posing; small non-base rotations are applied'),
-        ('FINAL_POSE', 'Confirmed Death Final Pose', 'Use evaluated current pose; suppress random rotations')], default='DEFAULT')
+        ('DEFAULT', 'Default Pose', 'Use a neutral, unanimated source and apply seeded rotations to non-base pieces'),
+        ('FINAL_POSE', 'Confirmed Death Final Pose', 'Use the current evaluated pose from a verified death animation; skip random piece rotations')],
+        default='DEFAULT', description='Choose how the intact source is posed before damage. Default requires a neutral '
+        'source with no active Actions or NLA; it does not invent a collapse pose. For an authored death, set the '
+        'verified final frame, select Confirmed Death Final Pose and document its source below')
     pose_evidence: StringProperty(name='Death Pose Evidence',
-        description='For an authored death: source blend, Action/slot, final frame and corresponding Killed helper')
-    bake_ao: BoolProperty(name='Bake AO Before Export', default=True)
-    summary: StringProperty(name='Inspection Result')
+        description='Required for Confirmed Death Final Pose. Record the source blend, death Action and slot, '
+                    'final frame and corresponding Killed script helper so the pose can be checked. '
+                    'This field documents your evidence; it does not select or evaluate the animation')
+    bake_ao: BoolProperty(name='Bake AO Before Export', default=True,
+        description='Bake static vertex AO on the finished wreck before saving, using the GLB AO settings. '
+                    'Turn off for quick geometry trials; the bundle records that AO was not baked. '
+                    'AO is stored in color alpha; Armada PBR rendering of that channel is not yet enabled')
+    summary: StringProperty(name='Inspection Result', description='Summary of the most recent inspection or generation in this scene')
 
 
 class WreckOperator:
@@ -67,8 +99,10 @@ class WreckOperator:
 class WRECK_OT_inspect(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_inspect'
     bl_label = 'Inspect Unit for Wreck'
-    bl_description = ('Read the matching UnitsV2 BOS, source GLB, UnitDef and PBR textures. '
-                      'Resolve the corpse-1 path without editing game files. Uses external Python with pcpp')
+    bl_description = ('Start here after choosing the workspace and unit. Read the matching script, intact GLB, '
+                      'unit definition and texture references to identify pieces and the corpse-1 death path. '
+                      'Uses Preflight Python with pcpp unless an Inspection Manifest is supplied. '
+                      'Shows a summary for review and does not edit game files')
 
     def run(self, context):
         settings = context.scene.glb_wreck
@@ -95,8 +129,9 @@ class WRECK_OT_inspect(WreckOperator, bpy.types.Operator):
 class WRECK_OT_load(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_load_source'
     bl_label = 'Load Intact Source in New Scene'
-    bl_description = ('Load the inspected Armada GLB into a separate scene. The existing scene and '
-                      'unsaved source data are retained; generation always starts from this intact hierarchy')
+    bl_description = ('After inspection, import the intact Armada model into a new scene and make it the AO Model Root. '
+                      'Your existing scenes and unsaved work remain available. Check the hierarchy and pose here, '
+                      'then generate from this intact scene; return to it when trying another damage variation')
 
     def run(self, context):
         import blender_glb_ao as addon
@@ -125,8 +160,10 @@ class WRECK_OT_load(WreckOperator, bpy.types.Operator):
 class WRECK_OT_generate(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_generate'
     bl_label = 'Generate Wreck Working Scene'
-    bl_description = ('Copy the intact hierarchy, remove corpse-1 debris, apply seeded geometry and '
-                      'team-color damage, merge an export mesh and fit bounds. Retains editable damaged pieces')
+    bl_description = ('Create a separate working scene from the inspected intact model. Remove pieces identified '
+                      'as debris in the corpse-1 path, apply the selected seeded deformation and team-color '
+                      'damage, and merge the surviving geometry for export. Editable damaged pieces are kept '
+                      'in a hidden collection. Inspect the silhouette and damage before exporting')
 
     def run(self, context):
         import blender_glb_ao as addon
@@ -154,8 +191,10 @@ class WRECK_OT_generate(WreckOperator, bpy.types.Operator):
 class WRECK_OT_export(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_export_bundle'
     bl_label = 'Bake AO and Save Wreck Bundle'
-    bl_description = ('Bake the final static wreck pose and save a separate GLB, editable blend, '
-                      'manifest and unapplied integration proposal. Does not patch UnitDefs or deploy assets')
+    bl_description = ('From the generated wreck scene, optionally bake static AO and save the dead GLB, '
+                      'editable blend, manifest and integration proposal in Wreck Output Folder. '
+                      'Review the exported result and proposal before game integration; this does not '
+                      'patch UnitDefs or deploy assets. Turn off Bake AO Before Export for quick trials')
 
     def run(self, context):
         settings = context.scene.glb_wreck
