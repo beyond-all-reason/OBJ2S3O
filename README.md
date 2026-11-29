@@ -16,7 +16,7 @@ From this repository's root, build the installable ZIP:
 python package_glb_ao.py
 ```
 
-Install `dist/bar_glb_ao_v0.3.0.zip` through Blender's **Edit → Preferences →
+Install `dist/bar_glb_ao_v0.3.1.zip` through Blender's **Edit → Preferences →
 Add-ons → menu → Install from Disk**, enable **BAR GLB AO Baker**, and open
 the **GLB AO** tab in the 3D View sidebar (`N`). Restart Blender after updating
 an existing installation, then rebake to apply the current settings.

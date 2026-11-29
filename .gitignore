@@ -5,7 +5,6 @@ __pycache__/
 
 # Build/package output
 /build/
-/dist/
 *.egg-info/
 
 # Local virtual environments

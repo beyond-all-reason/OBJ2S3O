@@ -2,7 +2,7 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 3, 0),
+    'version': (0, 3, 1),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
     'description': 'Bake vertex AO, ground plates and vehicle tracks; generate Armada GLB wreck bundles',

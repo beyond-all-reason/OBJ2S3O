@@ -4,9 +4,9 @@ Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` a
 
 ## Install
 
-Install `bar_glb_ao_v0.3.0.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.3.1.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
-When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload, then rebake models to apply the new ray minimum and shared-position AO.
+When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
 To build the ZIP from the workspace root:
 
@@ -15,7 +15,7 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.3.0.zip` within that repository.
+written to `dist/bar_glb_ao_v0.3.1.zip` within that repository.
 
 ## Vehicle track textures
 
@@ -195,7 +195,8 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
-- **0.3.0:** add Vehicle Track contact projection, fixed 256-pixel image height, 10%-each-side artist gutters, deterministic Recoil BMP encoding, external material provenance and proposed UnitDef values. Footprint baking and material-normal transfer are not implemented.
+- **0.3.1:** correct ground AO plate PNG orientation for both compatibility modes. Simplify vehicle-track output to the BMP, raw contact PNG and JSON recipe; remove the track preview scene and separate preview and UnitDef files.
+- **0.3.0:** add Vehicle Track contact projection, fixed 256-pixel image height, 10%-each-side artist gutters, deterministic Recoil BMP encoding, external material provenance, preview scenes and proposed UnitDef values. Footprint baking and material-normal transfer are not implemented.
 - **0.2.0:** add a Wreck Generation subpanel backed by the `bar-generate-wrecks` skill in BAR-Dev-MCP; generate separate editable scenes and GLB/blend/manifest bundles. Export only the active scene and exclude internal wreck settings. Game-definition application and continuous wreck-red material integration remain separate review steps; vertex-alpha AO rendering remains deferred.
 - **0.1.3:** include full X/Z decal sizes in default plate filenames, including automatic footprint estimates; preserve explicitly chosen paths.
 - **0.1.2:** use a 0.001 Euclidean position tolerance, including neighboring spatial cells and transitive groups; preserve shared AO across GLB material primitives.
