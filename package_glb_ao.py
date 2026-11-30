@@ -4,19 +4,19 @@ import zipfile
 
 root = Path(__file__).resolve().parent
 package = root / 'blender_glb_ao'
-destination = root / 'dist' / 'bar_glb_ao_v0.3.2.zip'
+destination = root / 'dist' / 'bar_glb_ao_v0.3.3.zip'
+skill = root.parent / 'BAR-Dev-MCP' / 'skills' / 'bar-generate-wrecks'
+if not (skill / 'scripts' / '__init__.py').is_file():
+    raise SystemExit('Packaging requires the canonical BAR-Dev-MCP wreck skill next to OBJ2S3O')
 destination.parent.mkdir(exist_ok=True)
 with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
     for name in ('__init__.py', 'glb.py', 'baking.py', 'tracks.py', 'track_ui.py', 'wreck_ui.py', 'README.md', 'LICENSE'):
         path = package / name
         archive.write(path, f'blender_glb_ao/{name}')
     # Canonical wreck workflow belongs to BAR-Dev-MCP. Include a portable snapshot
-    # when building in the meta-workspace; the panel prefers the configured checkout.
-    skill = root.parent / 'BAR-Dev-MCP' / 'skills' / 'bar-generate-wrecks'
-    if skill.is_dir():
-        for path in sorted(skill.rglob('*')):
-            if path.is_file() and path.suffix in ('.py', '.md', '.yaml') and '__pycache__' not in path.parts:
-                archive.write(path, 'blender_glb_ao/skills/bar-generate-wrecks/' + path.relative_to(skill).as_posix())
-    else:
-        print('Wreck skill not bundled: configure Meta-workspace to a BAR-Dev-MCP checkout to use the panel')
+    # in the distribution; installed users only need their game repository.
+    archive.write(root / 's3o_info_struct.py', 'blender_glb_ao/s3o_info_struct.py')
+    for path in sorted(skill.rglob('*')):
+        if path.is_file() and path.suffix in ('.py', '.md', '.yaml') and '__pycache__' not in path.parts:
+            archive.write(path, 'blender_glb_ao/skills/bar-generate-wrecks/' + path.relative_to(skill).as_posix())
 print(destination)

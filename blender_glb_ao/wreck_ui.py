@@ -11,12 +11,12 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
 
-def helpers(workspace):
-    local = Path(workspace)/'BAR-Dev-MCP/skills/bar-generate-wrecks/scripts'
+def helpers(workspace=None):
+    local = Path(__file__).resolve().parents[2]/'BAR-Dev-MCP/skills/bar-generate-wrecks/scripts'
     bundled = Path(__file__).parent/'skills/bar-generate-wrecks/scripts'
     folder = local if (local/'__init__.py').is_file() else bundled
     if not (folder/'__init__.py').is_file():
-        raise ValueError('Wreck skill scripts not found; choose the complete meta-workspace')
+        raise ValueError('Wreck helpers are missing; reinstall the complete BAR GLB AO Baker ZIP')
     name = '_bar_wreck_helpers'
     # Reload on each operation so skill iteration does not require restarting Blender.
     for key in list(sys.modules):
@@ -29,12 +29,50 @@ def helpers(workspace):
     return importlib.import_module(name+'.wreck_blender'), folder
 
 
+PATH_FIELDS = ('workspace', 'python_executable', 'manifest_path', 'output_folder')
+
+
+def remembered_path(name, default=''):
+    def get(settings):
+        if name in settings:
+            return settings[name]
+        addon = bpy.context.preferences.addons.get(__package__)
+        return getattr(addon.preferences, name) if addon else default
+    return get
+
+
+def remember_path(name):
+    def set(settings, value):
+        settings[name] = value
+        addon = bpy.context.preferences.addons.get(__package__)
+        if addon:
+            if value and name != 'python_executable':
+                value = bpy.path.abspath(value)
+            setattr(addon.preferences, name, value)
+    return set
+
+
+class WreckPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+    workspace: StringProperty(name='Game Repository', subtype='DIR_PATH')
+    python_executable: StringProperty(name='Preflight Python', default='python')
+    manifest_path: StringProperty(name='Inspection Manifest', subtype='FILE_PATH')
+    output_folder: StringProperty(name='Wreck Output Folder', subtype='DIR_PATH')
+
+    def draw(self, context):
+        self.layout.label(text='Wreck paths are remembered for new scenes and Blender sessions.')
+        for name in PATH_FIELDS:
+            self.layout.prop(self, name)
+
+
 class WreckSettings(bpy.types.PropertyGroup):
-    workspace: StringProperty(name='Meta-workspace', subtype='DIR_PATH',
-        description='Choose the root folder containing the BAR-Dev-MCP and game checkouts, not a unit folder. '
-                    'Inspection uses it to find the unit script, model and textures. Wreck tools use the checkout '
-                    'when available, otherwise the snapshot bundled with the add-on')
+    workspace: StringProperty(name='Game Repository', subtype='DIR_PATH',
+        get=remembered_path('workspace'), set=remember_path('workspace'),
+        description='Choose the game repository containing units, scripts, objects3d and unittextures. '
+                    'Inspection reads the intact UnitsV2 GLB, BOS and textures from this repository. '
+                    'No Armada or engine checkout is needed; file readers and wreck helpers ship in the add-on')
     python_executable: StringProperty(name='Preflight Python', default='python',
+        get=remembered_path('python_executable', 'python'), set=remember_path('python_executable'),
         description='Python 3.11 or newer with pcpp installed, used to inspect the unit script outside Blender. '
                     'Use python if it is on your system PATH, or choose the full path to an interpreter. '
                     'Not needed when you provide an Inspection Manifest')
@@ -42,9 +80,11 @@ class WreckSettings(bpy.types.PropertyGroup):
         description='The game unit identifier, such as armstump, used to find the matching script, definition '
                     'and intact model. Inspect again after changing it; the inspection and source scene must match')
     manifest_path: StringProperty(name='Inspection Manifest', subtype='FILE_PATH',
+        get=remembered_path('manifest_path'), set=remember_path('manifest_path'),
         description='Optional inspection JSON produced by inspect_wreck.py outside Blender. Leave empty to run '
                     'inspection using Preflight Python. The manifest must belong to the Unit ID above')
     output_folder: StringProperty(name='Wreck Output Folder', subtype='DIR_PATH',
+        get=remembered_path('output_folder'), set=remember_path('output_folder'),
         description='Choose a staging folder for the finished wreck bundle. Export writes the dead GLB, an editable '
                     'Blender file, a manifest and an integration proposal here. Review the result before adding '
                     'anything to the game')
@@ -56,13 +96,13 @@ class WreckSettings(bpy.types.PropertyGroup):
         description='Maximum random rotation in degrees on each axis for surviving pieces, to make the wreck '
                     'look disturbed. The base stays fixed; zero disables these rotations. Confirmed Death Final '
                     'Pose uses the authored pose and skips random rotations')
-    displacement_fraction: FloatProperty(name='Displacement Fraction', default=.01, min=0, max=.1,
+    displacement_fraction: FloatProperty(name='Displacement Fraction', default=.10, min=0, max=.3,
         description='Maximum distance the surface can be pushed, relative to the intact model\'s largest dimension. '
-                    'For example, 0.01 allows up to 1% of that dimension. Increase for more deformation; '
-                    'ground-contact vertices stay in place and nearby movement is reduced')
+                    'The default 0.10 allows up to 10% of that dimension; the maximum is 0.30 (30%). '
+                    'Ground-contact vertices stay in place and nearby movement is reduced')
     patch_coverage: FloatProperty(name='Team-color Damage Coverage', default=.5, min=0, max=1, subtype='FACTOR',
         description='Target fraction of painted surface affected by coherent damage patches that reduce the red '
-                    'team-color channel. Higher values cover more of the painted area; zero disables the effect. '
+                    'team-color weight toward 0 (no tint); 1 retains full tint. Zero coverage disables damage. '
                     'Actual coverage is approximate and depends on the mesh')
     patch_scale_fraction: FloatProperty(name='Patch Size Fraction', default=.18, min=.001, max=2,
         description='Approximate scale of the team-color damage pattern relative to the intact model\'s largest '
@@ -99,7 +139,7 @@ class WreckOperator:
 class WRECK_OT_inspect(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_inspect'
     bl_label = 'Inspect Unit for Wreck'
-    bl_description = ('Start here after choosing the workspace and unit. Read the matching script, intact GLB, '
+    bl_description = ('Start here after choosing the game repository and unit. Read the matching script, intact GLB, '
                       'unit definition and texture references to identify pieces and the corpse-1 death path. '
                       'Uses Preflight Python with pcpp unless an Inspection Manifest is supplied. '
                       'Shows a summary for review and does not edit game files')
@@ -112,8 +152,10 @@ class WRECK_OT_inspect(WreckOperator, bpy.types.Operator):
             if manifest['unit'] != settings.unit:
                 raise ValueError('Manifest unit differs from Unit ID')
         else:
+            if not settings.workspace:
+                raise ValueError('Choose the game repository first')
             args = [settings.python_executable, str(folder/'inspect_wreck.py'), settings.unit,
-                    '--workspace', bpy.path.abspath(settings.workspace)]
+                    '--game-repo', bpy.path.abspath(settings.workspace)]
             if settings.seed >= 0:
                 args.extend(['--seed', str(settings.seed)])
             completed = subprocess.run(args, capture_output=True, text=True, timeout=60, shell=False)
@@ -236,7 +278,7 @@ class WRECK_PT_panel(bpy.types.Panel):
         layout.label(text='PBR dead state; vertex-alpha AO rendering deferred')
 
 
-CLASSES = (WreckSettings, WRECK_OT_inspect, WRECK_OT_load, WRECK_OT_generate, WRECK_OT_export, WRECK_PT_panel)
+CLASSES = (WreckPreferences, WreckSettings, WRECK_OT_inspect, WRECK_OT_load, WRECK_OT_generate, WRECK_OT_export, WRECK_PT_panel)
 
 
 def register():

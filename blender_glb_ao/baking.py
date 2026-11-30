@@ -161,7 +161,7 @@ def position_visibility(mesh, corner_values):
 
 
 def frames_for_bake(context, settings, targets):
-    if not settings.walk:
+    if not settings.walk or settings.unit_type == 'WRECK':
         return [float(context.scene.frame_current) + context.scene.frame_subframe]
     start, end = settings.frame_start, settings.frame_end
     if end <= start:
@@ -200,7 +200,7 @@ def set_frame(scene, frame):
 @contextmanager
 def action_override(settings, targets):
     """An explicit Action targets the chosen armature/object; otherwise use timeline/NLA."""
-    if not settings.action or not settings.walk:
+    if not settings.action or not settings.walk or settings.unit_type == 'WRECK':
         yield
         return
     obj = settings.animation_object
@@ -347,7 +347,7 @@ def add_blocker(scene, material, root, bounds, settings):
         return
     low, high = bounds
     width, depth = max(high.x - low.x, 0.01), max(high.y - low.y, 0.01)
-    if settings.unit_type == 'BUILDING':
+    if settings.unit_type in ('BUILDING', 'WRECK'):
         width = max(width, 2 * max(abs(low.x), abs(high.x))) * 2
         depth = max(depth, 2 * max(abs(low.y), abs(high.y))) * 2
         z = settings.ground_z
@@ -364,6 +364,7 @@ def bake_vertex(context, settings):
     original_scene = context.scene
     original_frame = original_scene.frame_current + original_scene.frame_subframe
     pending = {}
+    underground = {}
     wm = context.window_manager
     with action_override(settings, targets):
         frames = frames_for_bake(context, settings, targets)
@@ -374,7 +375,15 @@ def bake_vertex(context, settings):
                 for frame in frames:
                     context.window.scene = source_scene
                     set_frame(source_scene, frame)
-                    copies, bounds = evaluated_copies(context, scene, material, targets, settings.root)
+                    copies, bounds = evaluated_copies(context, scene, material, targets, settings.root,
+                                                      explode=settings.unit_type != 'WRECK')
+                    if settings.unit_type == 'WRECK':
+                        inverse = model_frame(settings.root).inverted_safe()
+                        for original, copy in copies.items():
+                            transform = inverse @ copy.matrix_world
+                            below = np.array([(transform @ vertex.co).z < settings.ground_z
+                                              for vertex in copy.data.vertices])
+                            underground[original] = underground.get(original, below) | below
                     add_blocker(scene, material, settings.root, bounds, settings)
                     context.window.scene = scene
                     for original, copy in copies.items():
@@ -397,8 +406,11 @@ def bake_vertex(context, settings):
             wm.progress_end()
     # Commit only after every pose baked successfully; RGB is never replaced.
     shared = {}
+    buried = {}
     for obj, sums in pending.items():
         mesh = obj.data
+        if obj in underground:
+            buried[mesh] = buried.get(mesh, underground[obj]) | underground[obj]
         if mesh in shared:
             shared[mesh].append(sums / len(frames))
         else:
@@ -407,9 +419,11 @@ def bake_vertex(context, settings):
         raw = np.mean(samples, axis=0)
         raw = position_visibility(mesh, raw)
         layer = color_layer(mesh, settings.color_attribute)
-        if layer.domain == 'CORNER':
-            raw = raw[[loop.vertex_index for loop in mesh.loops]]
         alpha = np.clip(raw * settings.gain + settings.bias, settings.minimum, 1)
+        if mesh in buried:
+            alpha[buried[mesh]] = 0
+        if layer.domain == 'CORNER':
+            alpha = alpha[[loop.vertex_index for loop in mesh.loops]]
         rgba = np.empty(len(layer.data) * 4, dtype=np.float32)
         layer.data.foreach_get('color', rgba)
         rgba.reshape((-1, 4))[:, 3] = alpha
@@ -608,3 +622,8 @@ def preview(context, settings, shaded=False):
             slot.material = material
     if context.space_data and context.space_data.type == 'VIEW_3D':
         context.space_data.shading.type = 'MATERIAL'
+    elif context.window:
+        for area in context.window.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.spaces.active.shading.type = 'MATERIAL'
+                area.tag_redraw()

@@ -4,7 +4,7 @@ Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` a
 
 ## Install
 
-Install `bar_glb_ao_v0.3.2.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.3.3.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
 When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
@@ -15,7 +15,8 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.3.2.zip` within that repository.
+written to `dist/bar_glb_ao_v0.3.3.zip` within that repository. Building the distribution
+requires the sibling `BAR-Dev-MCP` checkout; using the installed ZIP does not.
 
 ## Vehicle track textures
 
@@ -75,12 +76,19 @@ add-on ZIP.
 
 ## New Armada wreck generation
 
-Version 0.2.0 adds **Wreck Generation** inside the existing GLB AO panel. Set the
-meta-workspace and unit ID, inspect the matching UnitsV2 BOS, load the intact source
-in a separate scene, generate damage, then bake/export a wreck bundle. The canonical
-skill and helpers live in `BAR-Dev-MCP/skills/bar-generate-wrecks`; meta-workspace
-packages include a snapshot under the add-on's `skills` folder. The configured
-checkout takes precedence during iterative development.
+In **Wreck Generation**, set **Game Repository** to the game checkout itself (the
+folder containing `units`, `scripts`, `objects3d` and `unittextures`) and enter a unit
+ID. Inspect the matching UnitsV2 BOS, load the intact runtime GLB in a separate scene,
+generate damage, then bake/export a wreck bundle. The installed ZIP includes the
+canonical `BAR-Dev-MCP` wreck helpers and OBJ2S3O GLB/S3O readers. It does not read
+an Armada authoring checkout, RecoilEngine checkout or compiler checkout. When
+running directly from this source tree, helpers come from the sibling BAR-Dev-MCP.
+
+Displacement defaults to **0.10** of the intact model's largest dimension and is
+limited to **0.30**. The game path, preflight interpreter, inspection-manifest path
+and output folder are remembered in add-on preferences for new scenes and sessions;
+existing scene values remain saved in the `.blend`. Blender's automatic preference
+saving persists these paths; use **Save Preferences** if automatic saving is disabled.
 
 Inspection uses external Python 3.11+ with `pcpp`, or a supplied inspection JSON;
 Blender does not need compiler packages installed. Outputs are a separate editable
@@ -89,13 +97,20 @@ patch game definitions or shaders. The existing Armada PBR dead treatment is ret
 continuous wreck-red material verification is a separate integration step, and alpha
 AO rendering remains deferred. Full procedures and current limits are in the skill.
 
+Vertex `COLOR_0.r` is the generator's teamcolor weight: **0 = no tint, 1 = full tint**.
+Damage multiplies existing red by an attenuation in [0.02, 1], moving covered areas
+toward zero without increasing red or changing G/B/alpha. Zero red stays zero.
+The current private Armada shader instead decodes red around 0.33/0.66/1 as routing
+selectors; red 0 still uses texture-mask routing. Continuous weight behavior in game
+therefore requires a separate wreck-material integration change.
+
 ## Existing GLB workflow
 
 1. Set **File Axes** to **Recoil / Blender Z Up** for models exported with `+Y Up` disabled. Use **Standard glTF Y Up** for ordinary glTF files.
 2. Click **Load GLB for AO**. The add-on imports a temporary instrumented copy with stable vertex IDs and creates an AO Root. The original file is unchanged.
-3. Choose **Building**, **Mobile**, or **Flying**, and set ray distance, samples, minimum brightness, gain and bias.
+3. Choose **Building**, **Mobile**, **Flying**, or **Wreck**, and set ray distance, samples, minimum brightness, gain and bias.
 4. Optionally enable **Average Walk Cycle** and select the cycle range.
-5. Click **Bake Vertex AO**, then **AO Only** or **Shaded AO** to inspect the result. **Restore Materials** returns the original materials.
+5. Click **Bake Vertex AO**. The result opens in **AO Only**; **Shaded AO** is optional. **Restore Materials** returns the original materials.
 6. Click **Update Source GLB** to write the baked alpha values back into the original file.
 
 The update rewrites compatible color data in place, or replaces a dedicated RGB color stream while removing its old bytes; shared/interleaved/sparse streams are appended only when in-place replacement would be unsafe. Original geometry, UVs, normals, tangents, RGB, hierarchy, skins, animation clips, extras and unknown GLB chunks are retained. Integer color precision is preserved. Missing colors become white RGB with baked AO alpha; RGB-only colors become RGBA. Unused vertices and unbaked primitives retain their previous values. UV seams and split vertices are mapped by source IDs, not by nearest position.
@@ -147,10 +162,14 @@ Leave **Action Override** empty to use the current timeline, active Actions and 
 - **Building:** a blocker at **Ground Height**, twice the model's horizontal dimensions, expanded as necessary to cover an offset model.
 - **Mobile:** a model-size blocker lowered below **Ground Height** by half the maximum horizontal dimension.
 - **Flying:** no blocker.
+- **Wreck:** a building-sized blocker at **Ground Height**. Every evaluated vertex
+  strictly below that root-relative plane receives alpha **0**, even with positive
+  bias or minimum brightness. Wrecks bake the current frozen pose, ignoring walk
+  averaging, Action Override and explode marks. Generated wreck scenes select this mode.
 
 The blocker is bake geometry and is never exported. It is separate from a saved AO plate.
 
-Select pieces and use **Mark Explode** to set Boolean object custom property **`ao_explode`**. **Clear Explode** sets it false. A marked object carries its complete descendant subtree; nested marks do not move descendants twice. Bake copies are separated by at least 100 world units and enough distance to exceed the model extents and AO radius. Original transforms are not changed. The property applies to objects, not individual bones inside a skinned mesh.
+Select pieces and use **Mark Selected** to set Boolean object custom property **`ao_explode`**. **Clear Selected** sets it false on selected objects only; independently marked descendants retain their marks. These buttons do not mark the entire model unless its root is selected. A marked object carries its complete descendant subtree; nested marks do not move descendants twice. Bake copies are separated by at least 100 world units and enough distance to exceed the model extents and AO radius. Original transforms are not changed. The property applies to objects, not individual bones inside a skinned mesh.
 
 ## AO plate output
 
@@ -195,6 +214,7 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.3.3:** select only the game repository for wrecks; bundle asset readers, remember wreck paths, use 0.10 default/0.30 maximum displacement, default to AO Only after vertex baking, clarify selected explode controls, and add static Wreck AO with fully occluded below-ground vertices.
 - **0.3.2:** expand artist-facing tooltips for AO, vehicle tracks and especially the wreck-generation workflow and damage controls.
 - **0.3.1:** correct ground AO plate PNG orientation for both compatibility modes. Simplify vehicle-track output to the BMP, raw contact PNG and JSON recipe; remove the track preview scene and separate preview and UnitDef files.
 - **0.3.0:** add Vehicle Track contact projection, fixed 256-pixel image height, 10%-each-side artist gutters, deterministic Recoil BMP encoding, external material provenance, preview scenes and proposed UnitDef values. Footprint baking and material-normal transfer are not implemented.

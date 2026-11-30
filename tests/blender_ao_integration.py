@@ -36,6 +36,18 @@ def assert_clean(scene):
     assert not any(m.name.startswith('_BAR_AO_MATERIAL') for m in bpy.data.materials)
 
 
+def assert_geometry_preserved(before, after):
+    # Color streams may be replaced in place or compacted by the preserving writer.
+    for mi, pi, _, _ in before.primitives():
+        old = before.document['meshes'][mi]['primitives'][pi]
+        new = after.document['meshes'][mi]['primitives'][pi]
+        for name, accessor in old['attributes'].items():
+            if name != 'COLOR_0':
+                assert before.accessor(accessor) == after.accessor(new['attributes'][name]), name
+        if 'indices' in old:
+            assert before.accessor(old['indices']) == after.accessor(new['indices'])
+
+
 def source_bounds(source):
     document = source.document
     points = []
@@ -158,7 +170,7 @@ with tempfile.TemporaryDirectory(prefix='bar_ao_integration_') as folder:
     assert min(values.values()) < 0.95, 'Expected occluded vertices on sample model'
     assert bpy.ops.glb_ao.update_source() == {'FINISHED'}
     patched = GLB.read(source_path)
-    assert patched.binary.startswith(original.binary)
+    assert_geometry_preserved(original, patched)
     assert patched.document['nodes'] == original.document['nodes']
     for mi, pi, base, count in original.primitives():
         old_idx = original.document['meshes'][mi]['primitives'][pi]['attributes']['COLOR_0']
@@ -167,6 +179,8 @@ with tempfile.TemporaryDirectory(prefix='bar_ao_integration_') as folder:
     assert Path(str(source_path) + '.ao-backup').read_bytes() == REFERENCE_GLB.read_bytes()
     print('PASS: Cycles alpha bake, RGB preservation, color-only source update and backup')
 
+    assert all(o.get('bar_ao_preview_slots') is not None for o in targets)
+    baking.restore_preview(targets)
     slots = {o: [(s.link, s.material) for s in o.material_slots] for o in targets}
     for shaded in (False, True):
         baking.preview(bpy.context, settings, shaded)
@@ -506,7 +520,7 @@ with tempfile.TemporaryDirectory(prefix='bar_ao_integration_') as folder:
             values = [alpha for alpha, g in zip(alphas, groups) if g == group]
             assert len(set(values)) == 1, values
     assert primitive_count == 2
-    assert output.binary.startswith(source.binary)
+    assert_geometry_preserved(source, output)
     assert_clean(scene)
     print('PASS: epsilon-matched AO is seamless across UVs, normals, corner/point colors and GLB material primitives')
 

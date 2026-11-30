@@ -2,7 +2,7 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 3, 2),
+    'version': (0, 3, 3),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
     'description': 'Bake vertex AO, ground plates and vehicle tracks; generate Armada GLB wreck bundles',
@@ -48,9 +48,12 @@ class GLBAOSettings(bpy.types.PropertyGroup):
     unit_type: EnumProperty(name='Unit Type', items=[
         ('BUILDING', 'Building', 'Ground blocker twice the model width and depth'),
         ('MOBILE', 'Mobile', 'Model-size blocker lowered by half the maximum horizontal dimension'),
-        ('FLYING', 'Flying', 'No ground blocker')], default='MOBILE',
+        ('FLYING', 'Flying', 'No ground blocker'),
+        ('WRECK', 'Wreck', 'Static ground blocker; vertices below Ground Height receive zero AO brightness')], default='MOBILE',
         description='Choose the temporary ground blocker used for vertex AO. Building places a broad blocker at Ground Height; '
-                    'Mobile lowers a model-sized blocker; Flying uses none. The blocker is not exported and does not affect plate baking')
+                    'Mobile lowers a model-sized blocker; Flying uses none; Wreck bakes the current pose without '
+                    'walk/explode and fully occludes vertices below Ground Height. '
+                    'The blocker is not exported and does not affect plate baking')
     distance: FloatProperty(name='Ray Distance', default=128, min=0.001, soft_max=512,
                             description='How far AO rays search for nearby surfaces, in model world units. '
                                         'Larger values include more distant occluders and produce broader shading; smaller values emphasize local creases')
@@ -255,6 +258,7 @@ class GLBAO_OT_bake(SafeOperator, bpy.types.Operator):
         settings = context.scene.glb_ao
         baking.restore_preview(baking.objects_for_model(context, settings))
         frames, meshes = baking.bake_vertex(context, settings)
+        baking.preview(context, settings, shaded=False)
         self.report({'INFO'}, f'Baked {meshes} meshes over {frames} pose(s). AO is in color alpha')
         return {'FINISHED'}
 
@@ -461,9 +465,9 @@ class GLBAO_PT_panel(bpy.types.Panel):
         for name in ('unit_type', 'ground_z', 'distance', 'samples', 'minimum', 'gain', 'bias'):
             box.prop(settings, name)
         row = box.row(align=True)
-        row.operator('glb_ao.mark_explode', text='Mark Explode').enabled = True
-        row.operator('glb_ao.mark_explode', text='Clear Explode').enabled = False
-        box.label(text='Object custom property: ao_explode')
+        row.operator('glb_ao.mark_explode', text='Mark Selected').enabled = True
+        row.operator('glb_ao.mark_explode', text='Clear Selected').enabled = False
+        box.label(text='Explode: selected objects + descendants')
         box.prop(settings, 'walk')
         if settings.walk:
             for name in ('animation_object', 'action', 'frame_start', 'frame_end', 'sampling'):
