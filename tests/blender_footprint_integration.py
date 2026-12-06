@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 import bpy
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = ROOT.parent / 'Beyond-All-Reason-Private'
@@ -33,10 +34,10 @@ def snapshot(root):
 
 
 def run():
-    selected = ['armwar', 'armack', 'armflea', 'armfido', 'armspid', 'armvang', 'corak']
+    selected = ['armck', 'armwar', 'armack', 'armflea', 'armfido', 'armspid', 'armvang', 'corak']
     rows, _, _ = batch.inventory(GAME, ROOT, selected)
     assert len(rows) == len(selected)
-    assert sum(len(row['contacts']) for row in rows) == 13
+    assert sum(len(row['contacts']) for row in rows) == 14
     start_scene = bpy.context.scene
     before_ids = {name: set(getattr(bpy.data, name)) for name in ('scenes', 'objects', 'meshes', 'materials', 'images')}
     records = []
@@ -60,7 +61,15 @@ def run():
                     status = bpy.ops.glb_ao.bake_footprint('EXEC_DEFAULT', filepath=str(path))
                     assert status == {'FINISHED'}, status
                     data = json.loads(path.with_suffix('.json').read_text())
+                    assert data['version'] == 4
                     assert data['projection']['image_size'] == [128, 128]
+                    assert data['postprocess']['settings']['enabled']
+                    assert data['postprocess']['settings']['normal_blend'] == scene.glb_footprints.normal_blend
+                    a = addon.track_ui.image_pixels(path)
+                    n = addon.track_ui.image_pixels(path.with_name(path.stem[:-2] + '_n.png'))
+                    assert np.array_equal(a[:, :, 0], a[:, :, 1]) and np.array_equal(a[:, :, 1], a[:, :, 2])
+                    assert not n[:, :, 3].any(), 'Normal PNG alpha must survive saving as zero'
+                    assert n[:, :, :3].max() > 0.9, 'PNG normal RGB must survive zero alpha'
                     assert set(data['sources']['meshes']) == set(contact['meshes'])
                     assert set(bpy.data.images) == before_images
                     assert snapshot(root) == before

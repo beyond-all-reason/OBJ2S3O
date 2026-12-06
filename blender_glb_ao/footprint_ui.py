@@ -6,11 +6,13 @@ from pathlib import Path
 import re
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
 
-from . import baking, footprints, track_ui, tracks
+from . import baking, footprint_postprocess, footprints, track_ui, tracks
+
+DEFAULTS = footprint_postprocess.DEFAULTS
 
 
 class FootprintSettings(bpy.types.PropertyGroup):
@@ -20,6 +22,36 @@ class FootprintSettings(bpy.types.PropertyGroup):
         description='Use this contact subtree minimum height as its reference plane without moving geometry')
     occupancy: FloatProperty(name='Image Occupancy', default=0.5, min=0.05, max=0.95,
         description='Fraction of the square image occupied by the longest sole contact span; aspect is preserved')
+    postprocess_enabled: BoolProperty(name='Soil Imprint Postprocess', default=DEFAULTS['enabled'],
+        description='Style the projection as a dark grayscale soil impression. Normal emission alpha is always zero')
+    brightness: FloatProperty(name='Grayscale Brightness', default=DEFAULTS['brightness'], min=0, max=1,
+        description='Base grayscale brightness before cavity and grain shading; RGB has no color tint')
+    cavity_strength: FloatProperty(name='Cavity / Rim Darkness', default=DEFAULTS['cavity_strength'], min=0, max=1,
+        description='Darken the blurred impression and its rim, resembling ambient occlusion')
+    source_detail: FloatProperty(name='Source Luminance Detail', default=DEFAULTS['source_detail'], min=0, max=1,
+        description='Retain source albedo brightness variation after removing all color; zero ignores source artwork')
+    opacity: FloatProperty(name='Mask Opacity', default=DEFAULTS['opacity'], min=0, max=1,
+        description='Maximum albedo transparency-mask strength; normal alpha remains zero')
+    feather_px: FloatProperty(name='Mask Feather (px)', default=DEFAULTS['feather_px'], min=0, max=16,
+        description='Gaussian sigma in output pixels; spreads and softens only the decal mask, without changing physical bounds')
+    mask_gamma: FloatProperty(name='Mask Gamma', default=DEFAULTS['mask_gamma'], min=0.1, max=4,
+        description='Shape the feathered mask: below one expands faint coverage; above one contracts it')
+    grain_strength: FloatProperty(name='Grain Strength', default=DEFAULTS['grain_strength'], min=0, max=1,
+        description='Deterministic grayscale soil mottling; zero disables grain')
+    grain_scale_px: FloatProperty(name='Grain Scale (px)', default=DEFAULTS['grain_scale_px'], min=0.25, max=16,
+        description='Gaussian sigma of the coarse soil mottling in output pixels')
+    seed: IntProperty(name='Grain Seed', default=DEFAULTS['seed'], min=0, max=2147483647,
+        description='Repeatable random seed for grayscale grain')
+    imprint_blur_px: FloatProperty(name='Imprint Blur (px)', default=DEFAULTS['imprint_blur_px'], min=0, max=16,
+        description='Gaussian sigma of the sole mask used to create a shallow negative height field')
+    imprint_depth_ratio: FloatProperty(name='Imprint Depth / Sole Width', default=DEFAULTS['imprint_depth_ratio'], min=0, max=0.5,
+        description='Indentation depth as a fraction of the shorter sole-contact span; physical texel spacing sets normal slopes')
+    normal_blend: FloatProperty(name='Imprint Normal Blend', default=DEFAULTS['normal_blend'], min=0, max=1,
+        description='Zero uses the adjusted baked normal; one uses the blurred imprint normal; intermediate values mix normalized vectors')
+    baked_normal_strength: FloatProperty(name='Baked Normal Strength', default=DEFAULTS['baked_normal_strength'], min=0, max=4,
+        description='Scale the baked normal XY components before mixing; zero makes the baked contribution flat')
+    normal_blur_px: FloatProperty(name='Baked Normal Blur (px)', default=DEFAULTS['normal_blur_px'], min=0, max=16,
+        description='Coverage-weighted Gaussian smoothing of the baked normal to soften detail without edge contamination')
     manifest: StringProperty(name='Last Footprint Manifest', subtype='FILE_PATH')
     summary: StringProperty(name='Footprint Result')
 
@@ -52,6 +84,13 @@ def bake_footprint(context, filepath):
     albedo, normal = tracks.project_material(projection, *surface,
         track_ui.image_pixels(inputs['albedo']['path']), track_ui.image_pixels(inputs['normal']['path']),
         material.normal_y, material.normal_packing, flip_albedo_y=material.flip_albedo_y)
+    raw_hashes = {label: hashlib.sha256(pixels.tobytes()).hexdigest()
+                  for label, pixels in (('albedo_rgba', albedo), ('normal_rgba', normal))}
+    values = {name: getattr(settings, 'postprocess_enabled' if name == 'enabled' else name)
+              for name in DEFAULTS}
+    albedo, normal, postprocess = footprint_postprocess.process(albedo, normal,
+        [projection['length'], projection['width']], values)
+    postprocess['raw_projected_sha256'] = raw_hashes
     center = Vector((*projection['image_center'], projection['ground']))
     evaluated = piece.evaluated_get(context.evaluated_depsgraph_get())
     to_piece = evaluated.matrix_world.inverted() @ basis.inverted()
@@ -75,15 +114,17 @@ def bake_footprint(context, filepath):
                         'piece_local_frame': 'Blender imported piece-local; conversion to Recoil piece-local remains pending',
                         'piece_to_world': [list(row) for row in evaluated.matrix_world],
                         'runtime_mapping': 'source geometry only; rendered calibration pending'},
-        'appearance': {'albedo': 'UV-projected unit albedo RGB (sRGB); alpha = contact coverage',
-                       'normal': 'projected source normal RGB (Non-Color); alpha = coverage-weighted clamp(1-(height-ground),0,1)',
+        'appearance': {'albedo': 'dark grayscale pseudo-AO; feathered mask alpha' if values['enabled'] else 'raw source albedo; contact coverage alpha',
+                       'normal': ('mixed baked/imprint normal RGB' if values['enabled'] else 'raw projected normal RGB')
+                                 + ' (Non-Color); alpha = 0 (no self-illumination)',
                        'source_alpha': 'ignored; may encode team color',
                        'underside_normal': 'reflect contact-space Z into upward hemisphere'},
         'handoff': {'widget': 'luaui/Widgets/gfx_decals_gl4.lua', 'table': 'UnitScriptDecalsNames',
                     'proposed_size': {'width': projection['width'], 'height': projection['length']},
                     'size_semantics': 'full padded image extents in world units; shader applies 0.5',
                     'status': 'asset recipe only; no registry, atlas or script edits',
-                    'normal_alpha_compatibility': 'current footprint shader treats normal alpha as heat, not depth'}}
+                    'normal_alpha_compatibility': 'zero self-illumination, matching the footprint shader'},
+        'postprocess': postprocess}
     report, manifest = footprints.save_bundle(bpy.path.abspath(filepath), projection, albedo, normal, metadata)
     settings.manifest = str(manifest)
     settings.summary = f"128 × 128; image {projection['width']:.3f} world units; contact {piece.name}"
@@ -93,7 +134,7 @@ def bake_footprint(context, filepath):
 class FOOTPRINT_OT_bake(track_ui.TrackOperator, bpy.types.Operator, ExportHelper):
     bl_idname = 'glb_ao.bake_footprint'
     bl_label = 'Generate Left Footprint PNGs'
-    bl_description = 'Project only the selected left contact subtree into albedo/coverage and normal/depth PNGs plus metadata'
+    bl_description = 'Project the left contact and create dark feathered footprint PNGs with mixed imprint/baked normals and zero emission'
     filename_ext = '.png'
     filter_glob: StringProperty(default='*.png', options={'HIDDEN'})
 
@@ -130,6 +171,20 @@ class FOOTPRINT_PT_panel(bpy.types.Panel):
         material = context.scene.glb_tracks
         for field in ('contact_height', 'forward_axis', 'source_albedo', 'flip_albedo_y', 'source_normal', 'normal_y', 'normal_packing'):
             layout.prop(material, field)
+        layout.separator()
+        layout.prop(settings, 'postprocess_enabled')
+        style = layout.column()
+        style.enabled = settings.postprocess_enabled
+        style.label(text='Grayscale and transparency')
+        for field in ('brightness', 'cavity_strength', 'source_detail', 'opacity', 'feather_px', 'mask_gamma'):
+            style.prop(settings, field)
+        style.label(text='Soil grain')
+        for field in ('grain_strength', 'grain_scale_px', 'seed'):
+            style.prop(settings, field)
+        style.label(text='Imprint and baked normals')
+        for field in ('imprint_blur_px', 'imprint_depth_ratio', 'normal_blend', 'baked_normal_strength', 'normal_blur_px'):
+            style.prop(settings, field)
+        layout.label(text='Normal alpha: 0 (no self-illumination)')
         layout.label(text='128 × 128; left contact and descendants only')
         layout.operator('glb_ao.bake_footprint')
         if settings.summary:

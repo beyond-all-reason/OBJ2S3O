@@ -44,18 +44,20 @@ def save_bundle(filepath, projection, albedo, normal, metadata):
     expected = (*projection['coverage'].shape, 4)
     if albedo.shape != expected or normal.shape != expected or albedo.dtype != np.uint8 or normal.dtype != np.uint8:
         raise ValueError('Footprint maps must be matching 8-bit RGBA images')
+    if normal[:, :, 3].any():
+        raise ValueError('Final footprint normal alpha must be zero (self-illumination)')
     path.parent.mkdir(parents=True, exist_ok=True)
     outputs = {'albedo': path, 'normal': path.with_name(path.stem[:-2] + '_n.png')}
     tracks.write_png(outputs['albedo'], albedo)
     tracks.write_png(outputs['normal'], normal)
-    report = {'schema': 'bar.ground-decals', 'version': 3, 'mode': 'footprints', **metadata,
+    report = {'schema': 'bar.ground-decals', 'version': 4, 'mode': 'footprints', **metadata,
         'symmetry': {'assumed': 'left-right', 'generated_side': 'left',
                      'right_handoff': 'Reuse the left pair; if mirrored laterally, flip image rows and negate normal green'},
         'projection': {key: projection[key] for key in ('bounds', 'ground', 'contact_size', 'image_center',
             'width', 'length', 'sample_height_range', 'occupancy')},
         'outputs': {key: {'path': str(file), 'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
                     for key, file in outputs.items()},
-        'stages': {'projection': 'passed', 'encoding': 'passed', 'runtime': 'pending; asset export only'}}
+        'stages': {'projection': 'passed', 'encoding': 'passed', 'postprocess': 'passed', 'runtime': 'pending; asset export only'}}
     report['projection']['image_size'] = list(reversed(projection['coverage'].shape))
     manifest = path.with_suffix('.json')
     manifest.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n', encoding='utf-8')

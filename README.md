@@ -16,7 +16,7 @@ From this repository's root, build the installable ZIP:
 python package_glb_ao.py
 ```
 
-Install `dist/bar_glb_ao_v0.4.2.zip` through Blender's **Edit → Preferences →
+Install `dist/bar_glb_ao_v0.4.3.zip` through Blender's **Edit → Preferences →
 Add-ons → menu → Install from Disk**, enable **BAR GLB AO Baker**, and open
 the **GLB AO** tab in the 3D View sidebar (`N`). Restart Blender after updating
 an existing installation, then rebake to apply the current settings.
@@ -40,8 +40,9 @@ an existing installation, then rebake to apply the current settings.
 Key conventions:
 
 The **Bot Footprint** subpanel exports isolated left contact subtrees as 128x128
-albedo/coverage and normal/depth PNG pairs with physical sizing metadata. The
-longest contact span fills 50% of the image side. The private game's
+PNG pairs with configurable dark grayscale/feathered-mask styling, mixed
+baked/imprint normals and zero normal emission alpha. The original contact span
+fills 50% of the image side; physical sizing and all settings are retained. The private game's
 `tools/bake_bot_footprints.py` inventories BOT movementclasses and exports every
 left leg from the new GLBs; artists handle BOS emission later. See the
 [add-on documentation](blender_glb_ao/README.md#bot-footprint-assets).

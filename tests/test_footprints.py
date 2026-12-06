@@ -1,5 +1,7 @@
 """Bot classification, multi-contact discovery, isolated bounds and channel invariants."""
 import json
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +19,7 @@ sys.modules[PACKAGE] = package
 from importlib import import_module
 footprints = import_module(PACKAGE + '.footprints')
 tracks = import_module(PACKAGE + '.tracks')
+postprocess = import_module(PACKAGE + '.footprint_postprocess')
 
 
 def patch(x0, x1, y0, y1, z):
@@ -80,6 +83,7 @@ class FootprintTests(unittest.TestCase):
         np.testing.assert_array_equal(normal[0, 0], [128, 128, 255, 0])
         np.testing.assert_array_equal(albedo[0, 0], [0, 0, 0, 0])
         with tempfile.TemporaryDirectory() as folder:
+            albedo, normal, _ = postprocess.process(albedo, normal, [projection['length'], projection['width']], {'enabled': False})
             data, manifest = footprints.save_bundle(Path(folder) / 'f_test_foot_l_a.png', projection, albedo, normal, {})
             self.assertEqual(Path(data['outputs']['normal']['path']).name, 'f_test_foot_l_n.png')
             self.assertEqual(json.loads(manifest.read_text())['projection']['image_size'], [128, 128])
@@ -157,6 +161,105 @@ class FootprintTests(unittest.TestCase):
             with self.assertRaisesRegex(FileExistsError, 'unexpected or missing files'):
                 batch.bake_one(None, None, args, row)
             self.assertEqual(artist.read_bytes(), b'preserve this')
+
+
+class PostprocessTests(unittest.TestCase):
+    def maps(self):
+        color = np.zeros((128, 128, 4), dtype=np.uint8)
+        color[44:84, 32:96] = (210, 80, 20, 255)
+        normal = np.empty_like(color)
+        normal[:] = (128, 128, 255, 0)
+        normal[44:84, 32:96] = (180, 95, 235, 220)
+        return color, normal
+
+    def test_channels_feather_grayscale_and_no_input_mutation(self):
+        color, normal = self.maps()
+        original = color.copy(), normal.copy()
+        styled, normals, recipe = postprocess.process(color, normal, [20, 20])
+        np.testing.assert_array_equal(color, original[0])
+        np.testing.assert_array_equal(normal, original[1])
+        self.assertFalse(normals[:, :, 3].any())
+        np.testing.assert_array_equal(styled[:, :, 0], styled[:, :, 1])
+        np.testing.assert_array_equal(styled[:, :, 1], styled[:, :, 2])
+        self.assertLessEqual(int(styled[:, :, :3].max()), 75)
+        self.assertGreater(int(styled[64, 30, 3]), 0)
+        self.assertGreater(int(styled[64, 34, 3]), int(styled[64, 30, 3]))
+        self.assertLessEqual(int(styled[:, :, 3].max()), 192)
+        self.assertGreater(len(np.unique(styled[:, :, 3])), 20)
+        np.testing.assert_array_equal(normals[styled[:, :, 3] == 0],
+            np.tile([128, 128, 255, 0], (np.count_nonzero(styled[:, :, 3] == 0), 1)))
+        self.assertEqual(recipe['raw_contact_pixel_span'], [64, 40])
+
+    def test_zero_emission_even_with_style_disabled(self):
+        color, normal = self.maps()
+        styled, normals, _ = postprocess.process(color, normal, [20, 20], {'enabled': False})
+        np.testing.assert_array_equal(styled, color)
+        np.testing.assert_array_equal(normals[:, :, :3], normal[:, :, :3])
+        self.assertFalse(normals[:, :, 3].any())
+
+    def test_imprint_is_negative_and_uses_correct_normal_green_sign(self):
+        color, normal = self.maps()
+        _, normals, _ = postprocess.process(color, normal, [20, 20],
+            {'normal_blend': 1, 'baked_normal_strength': 0, 'grain_strength': 0})
+        self.assertGreater(int(normals[64, 33, 0]), 128)
+        self.assertLess(int(normals[64, 94, 0]), 128)
+        self.assertLess(int(normals[45, 64, 1]), 128)
+        self.assertGreater(int(normals[82, 64, 1]), 128)
+
+    def test_normal_mix_endpoints_and_physical_depth_scaling(self):
+        color, normal = self.maps()
+        _, baked, _ = postprocess.process(color, normal, [20, 20], {'normal_blend': 0})
+        _, imprint, _ = postprocess.process(color, normal, [20, 20], {'normal_blend': 1})
+        self.assertFalse(np.array_equal(baked, imprint))
+        _, scaled, _ = postprocess.process(color, normal, [40, 40], {'normal_blend': 1})
+        np.testing.assert_array_equal(imprint, scaled)
+        vectors = imprint[:, :, :3].astype(float) * (2 / 255) - 1
+        self.assertLess(float(np.max(abs(np.linalg.norm(vectors, axis=-1) - 1))), 0.015)
+
+    def test_reproducible_grain_and_config_validation(self):
+        color, normal = self.maps()
+        first = postprocess.process(color, normal, [20, 20])
+        second = postprocess.process(color, normal, [20, 20])
+        np.testing.assert_array_equal(first[0], second[0])
+        np.testing.assert_array_equal(first[1], second[1])
+        changed = postprocess.process(color, normal, [20, 20], {'seed': 11})
+        self.assertFalse(np.array_equal(first[0][:, :, :3], changed[0][:, :, :3]))
+        np.testing.assert_array_equal(first[0][:, :, 3], changed[0][:, :, 3])
+        np.testing.assert_array_equal(first[1], changed[1])
+        for values in ({'bad': 2}, {'feather_px': -1}, {'normal_blend': 1.5}, {'opacity': float('nan')},
+                       {'seed': 0.5}, {'enabled': 1}):
+            with self.assertRaises(ValueError):
+                postprocess.settings(values)
+
+    def test_zero_opacity_and_very_large_feather_have_clear_borders(self):
+        color, normal = self.maps()
+        empty, normals, _ = postprocess.process(color, normal, [20, 20], {'opacity': 0})
+        self.assertFalse(empty[:, :, 3].any())
+        self.assertTrue(np.all(normals == [128, 128, 255, 0]))
+        soft, _, _ = postprocess.process(color, normal, [20, 20], {'feather_px': 16})
+        self.assertFalse(soft[[0, -1], :, 3].any())
+        self.assertFalse(soft[:, [0, -1], 3].any())
+
+    def test_bundle_rejects_emissive_normals(self):
+        color, normal = self.maps()
+        projection = {'coverage': color[:, :, 3] / 255}
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, 'self-illumination'):
+                footprints.save_bundle(Path(folder) / 'f_test_foot_l_a.png', projection, color, normal, {})
+
+    def test_batch_json_settings_and_cli_overrides_are_used_in_dry_run(self):
+        import bake_bot_footprints as batch
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.json'
+            path.write_text(json.dumps({'opacity': 0.4, 'normal_blend': 0.9, 'enabled': True}))
+            output = io.StringIO()
+            with mock.patch.object(batch, 'inventory', return_value=([], [], [])), contextlib.redirect_stdout(output):
+                result = batch.main(['--dry-run', '--postprocess-config', str(path), '--opacity', '0.6', '--no-postprocess'])
+            self.assertEqual(result, 0)
+            config = json.loads(output.getvalue())['postprocess']
+            self.assertEqual(config['opacity'], 0.6)
+            self.assertEqual(config['normal_blend'], 0.9)
+            self.assertFalse(config['enabled'])
 
 
 if __name__ == '__main__':

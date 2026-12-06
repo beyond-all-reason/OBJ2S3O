@@ -4,7 +4,7 @@ Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` a
 
 ## Install
 
-Install `bar_glb_ao_v0.4.2.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.4.3.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
 When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
@@ -15,7 +15,7 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.4.2.zip` within that repository. Building the distribution
+written to `dist/bar_glb_ao_v0.4.3.zip` within that repository. Building the distribution
 requires the sibling `BAR-Dev-MCP` checkout; using the installed ZIP does not.
 
 ## Bot footprint assets
@@ -26,8 +26,8 @@ source albedo and normal atlas. Toe/heel descendants remain part of that contact
 The operator projects only this subtree, with the same UV/normal transfer as tracks.
 It preserves the source and writes a matching **128x128** RGBA pair plus JSON:
 
-- `f_<unit>_<left_piece>_a.png`: source albedo RGB, contact-coverage alpha.
-- `f_<unit>_<left_piece>_n.png`: projected source normal RGB, one-world-unit depth alpha.
+- `f_<unit>_<left_piece>_a.png`: dark grayscale pseudo-AO RGB, feathered decal-mask alpha.
+- `f_<unit>_<left_piece>_n.png`: mixed baked/imprint normal RGB, **zero alpha** for no self-illumination.
 - `f_<unit>_<left_piece>_a.json`: source hashes, selected meshes, ground/cutoff,
   image/normal axes, physical sizing and Blender imported piece-local anchors.
 
@@ -45,11 +45,52 @@ generation runs in Blender. Full instructions live in the sibling
 `BAR-Dev-MCP/guides/ground-decals-footprints.md`.
 
 Existing runtime sizes and offsets live in `gfx_decals_gl4.lua::UnitScriptDecalsNames`.
-The export is artist data, with no automatic loader. The current footprint shader
-uses normal alpha for heat, while these assets intentionally retain track depth
-alpha; later integration must resolve that contract and local-coordinate mapping.
+The export is artist data, with no automatic loader. Final normal alpha matches
+the footprint shader's heat channel and is always zero. Normal RGB remains stored
+even with zero alpha, so inspect it directly instead of compositing that PNG.
+Runtime local-coordinate mapping still needs calibration.
 Artists handle BOS emission. No game/engine launch, script edit or atlas rebuild
 is needed for asset generation.
+
+### Configurable soil styling (0.4.3)
+
+**Soil Imprint Postprocess** runs after projection, without changing physical
+bounds, anchors or image size. The original contact has 50% occupancy; feathering
+can extend beyond it into the existing gutters. Albedo becomes dark grayscale,
+with blurred cavity/rim shading, source luminance detail and deterministic soil
+grain. Its alpha is a blurred mask with separate opacity and gamma controls.
+
+Normals mix the UV-projected bake with the normal of a shallow **negative**
+blurred silhouette. Physical texel spacing sets slopes. Adjust **Imprint Normal
+Blend** (0 = adjusted bake, 1 = imprint), **Baked Normal Strength**, **Baked Normal
+Blur**, **Imprint Blur**, and **Imprint Depth / Sole Width**. All vectors are
+normalized after mixing. Normal alpha is zero in every mode, even when styling
+is disabled; vehicle tracks retain their independent depth alpha.
+
+The panel also exposes **Grayscale Brightness**, **Cavity / Rim Darkness**,
+**Source Luminance Detail**, **Mask Opacity**, **Mask Feather**, **Mask Gamma**,
+**Grain Strength**, **Grain Scale**, and **Grain Seed**. Blur values are Gaussian
+sigma in output pixels. Soil shading is pseudo-AO, not another ray-traced AO bake.
+
+Batch generation accepts matching flags or `--postprocess-config settings.json`;
+flags override the JSON. Example preset:
+
+```json
+{
+  "brightness": 0.22,
+  "opacity": 0.75,
+  "feather_px": 2.0,
+  "normal_blend": 0.65,
+  "imprint_depth_ratio": 0.08,
+  "baked_normal_strength": 0.4,
+  "grain_strength": 0.25,
+  "seed": 0
+}
+```
+
+Use `--no-postprocess` for raw projected RGB/coverage with emission alpha still
+cleared. Version-4 recipes retain every effective setting, raw projected RGBA
+hashes, original/final mask spans and physical imprint depth for reproducibility.
 
 ## Vehicle track textures
 
@@ -274,6 +315,7 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.4.3:** add configurable footprint-only grayscale soil styling, feathered mask/opacity, seeded grain and mixed baked/negative-imprint normals; always clear normal self-illumination alpha; export version-4 settings/provenance.
 - **0.4.2:** add isolated left-contact bot footprint PNG pairs, 128x128 output with 50% linear occupancy, physical sizing/anchor metadata and a Bot Footprint panel; preserve the vehicle-track channel contract.
 - **0.4.1:** add Flip Albedo Y source sampling, recipe provenance and batch fingerprinting; correct the Stout/armacv trial albedo orientation while preserving contact/depth alpha, normals and source UVs.
 - **0.4.0:** replace geometry-only track BMPs with strict albedo/contact-alpha and source-normal/depth-alpha PNG pairs, sampled through evaluated UV/tangent frames; retain fixed 256-pixel height and artist gutters, emit version-2 recipes, and preserve source state.

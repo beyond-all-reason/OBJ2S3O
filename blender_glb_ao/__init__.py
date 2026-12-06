@@ -2,7 +2,7 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 4, 2),
+    'version': (0, 4, 3),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
     'description': 'Bake vertex AO, ground plates, vehicle tracks and bot footprints; generate Armada GLB wreck bundles',
@@ -17,12 +17,13 @@ import tempfile
 # Refresh helpers before binding classes and operators to the updated code.
 if 'bpy' in locals():
     import importlib
-    from . import glb, baking, tracks, track_ui, footprint_contacts, footprints, footprint_ui, wreck_ui
+    from . import glb, baking, tracks, track_ui, footprint_contacts, footprint_postprocess, footprints, footprint_ui, wreck_ui
     importlib.reload(glb)
     importlib.reload(baking)
     importlib.reload(tracks)
     importlib.reload(track_ui)
     importlib.reload(footprint_contacts)
+    importlib.reload(footprint_postprocess)
     importlib.reload(footprints)
     importlib.reload(footprint_ui)
     importlib.reload(wreck_ui)
