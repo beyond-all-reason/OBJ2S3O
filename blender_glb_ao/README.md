@@ -1,10 +1,10 @@
 # BAR GLB AO Baker
 
-Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` alpha**, black RGBA ground AO plates, vehicle-track textures and Armada wreck bundles. No xNormal, S3O Kit, or Skeletor installation is required. Tested with Blender 5.2.1 LTS.
+Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` alpha**, black RGBA ground AO plates, vehicle-track textures, bot footprints and Armada wreck bundles. No xNormal, S3O Kit, or Skeletor installation is required. Tested with Blender 5.2.1 LTS.
 
 ## Install
 
-Install `bar_glb_ao_v0.3.3.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.4.2.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
 When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
@@ -15,55 +15,115 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.3.3.zip` within that repository. Building the distribution
+written to `dist/bar_glb_ao_v0.4.2.zip` within that repository. Building the distribution
 requires the sibling `BAR-Dev-MCP` checkout; using the installed ZIP does not.
+
+## Bot footprint assets
+
+Version **0.4.2** adds **Bot Footprint** / `glb_ao.bake_footprint`. Load a new GLB,
+enter the exact imported left foot/tarsus/terminal-leg piece, and choose its verified
+source albedo and normal atlas. Toe/heel descendants remain part of that contact.
+The operator projects only this subtree, with the same UV/normal transfer as tracks.
+It preserves the source and writes a matching **128x128** RGBA pair plus JSON:
+
+- `f_<unit>_<left_piece>_a.png`: source albedo RGB, contact-coverage alpha.
+- `f_<unit>_<left_piece>_n.png`: projected source normal RGB, one-world-unit depth alpha.
+- `f_<unit>_<left_piece>_a.json`: source hashes, selected meshes, ground/cutoff,
+  image/normal axes, physical sizing and Blender imported piece-local anchors.
+
+The longest sole-contact span occupies **50% of the image side**, preserving aspect.
+The full padded square side is twice that physical span, recorded as proposed
+widget `width` / `height` in world units. Automatic ground uses this contact's
+minimum evaluated height without moving it; explicit ground is also supported.
+
+Assume left-right symmetry and generate every left leg, including all three left
+supports on six-legged TBOTs. The private game's `tools/bake_bot_footprints.py`
+classifies direct UnitDef `movementclass` values containing `BOT`, reads new GLB
+structures via `s3o_info_struct.py`, resolves declared PBR suites and exports
+PNG/JSON bundles plus CSV/Lua metadata. Use `--dry-run` with ordinary Python;
+generation runs in Blender. Full instructions live in the sibling
+`BAR-Dev-MCP/guides/ground-decals-footprints.md`.
+
+Existing runtime sizes and offsets live in `gfx_decals_gl4.lua::UnitScriptDecalsNames`.
+The export is artist data, with no automatic loader. The current footprint shader
+uses normal alpha for heat, while these assets intentionally retain track depth
+alpha; later integration must resolve that contract and local-coordinate mapping.
+Artists handle BOS emission. No game/engine launch, script edit or atlas rebuild
+is needed for asset generation.
 
 ## Vehicle track textures
 
-Version 0.3.0 adds **Vehicle Track** inside the GLB AO panel. Load a GLB or choose
+Version 0.4.1 provides paired PNGs in **Vehicle Track** inside the GLB AO panel. Load a GLB or choose
 the active hierarchy as Model Root. Set Ground Height (normally 0) and Contact
 Height (normally 1). The operator projects **all** visible evaluated geometry
 strictly below ground + contact height, retaining the lowest upward hit. It does
 not require separate tread pieces. Exactly one unit above ground is excluded.
 
-One output BMP contains the **full contact projection once**, with travel along
+Each PNG contains the **full contact projection once**, with travel along
 image X and the across-track direction along image Y. The default artist gutter
 is **10% of the contact span on each Y side**. Height is fixed at **256 pixels**;
 width follows physical aspect, rounded to a whole pixel. The gutters initially
-have zero opacity. The longitudinal edges use a configurable joining collar;
-the unmodified raw contact mask is also saved.
+have zero opacity. Source UVs are interpolated at the lowest contact hit. The
+projection is preserved without a synthetic seam collar, soil tint or noise.
 
-**Generate Vehicle Track BMP** writes a 24-bit Recoil data bitmap (R=brightness,
-G=opacity, B=0), a raw contact PNG and a JSON recipe. Proposed UnitDef values
-are in the recipe at `tracks.unitdef`. The source hierarchy, vertex AO, materials
-and source GLB are not modified.
+**Generate Vehicle Track PNGs** requires these exact lowercase names:
 
-This first version uses contact geometry and subtle seeded soil breakup. It reads
-the imported GLB's `tex1`/`tex2` extras and queries external files throughout the
-source game's `unittextures/` tree. **Source Normal Map** records an optional
-verified normal path/hash; it is not sampled by this geometry-only variant.
+- `<unit>_tracks_generated.png`: projected source albedo RGB, contact-coverage alpha.
+- `<unit>_tracks_generated_normal.png`: projected source normal RGB, depth alpha.
+
+For example: `armacv_tracks_generated.png` and `armacv_tracks_generated_normal.png`.
+Normal alpha is `clamp(1 - (height - ground), 0, 1)`: opaque at/below ground,
+50% at 0.5 units, transparent at/above 1. This fixed one-unit fade is averaged
+per supersample, with empty rays contributing zero. It is independent of the
+albedo alpha and remains fixed when Contact Height changes.
+A version-2 JSON recipe records inputs, image/UV/tangent hashes, conventions and
+proposed UnitDef values at `tracks.unitdef`. Source geometry, UVs, vertex AO,
+materials, existing images and source GLB are preserved.
+
+Choose **Source Albedo** and the required **Source Normal Map** after verifying
+the unit's effective material. A blank albedo field resolves a unique GLB `tex1`
+in the game's `unittextures/` tree; explicitly choose the active PBR albedo if
+it overrides tex1. Both selected images are sampled and hashed. Albedo sampling
+uses sRGB/linear filtering and ignores source alpha (which can hold team color).
+**Flip Albedo Y** corrects a source atlas authored in the opposite vertical
+direction by sampling albedo at `(U, 1-V)` before projection. It defaults off;
+enable it for the verified Armada T1 and T2/T3 PBR atlases used by Stout and
+armacv. Check other atlases with an asymmetric feature. The control affects
+albedo RGB only: source UVs, contact alpha and normal/depth output are preserved.
+The recipe records `flip_albedo_y` and the effective albedo UV mapping. Batch
+generation has the equivalent `--flip-albedo-y` flag in its input fingerprint.
+Normal input is Non-Color, with OpenGL/DirectX green and RGB/RG packing controls.
+RG/BC5 reconstructs positive Z. Evaluated UVs and per-corner tangent frames convert
+normal detail into the image basis `(+forward, -right, +up)`; underside Z is
+reflected upward for an impression. Empty normals are `(128,128,255,0)`.
 See the GLB reader used in `tests/blender_ao_integration.py`; `s3o_info.py` inspects
 legacy S3O, not GLB. A missing embedded image does not mean there is no referenced
-texture. Stout's references resolve to Armada T1 color/other and the rework suite's
-`unittextures/novelpbr/Armada_T1_Units_Normal.dds` (OpenGL green).
+texture. Stout's effective rework PBR suite uses
+`unittextures/novelpbr/Armada_T1_Units_Albedo.dds` and `_Normal.dds` (OpenGL, RG).
 
 The canonical workflow, source-material checks and UnitDef wiring are documented
 in `BAR-Dev-MCP/guides/ground-decals-tracks.md` and `ground-decals-inputs.md` in the
-meta-workspace. Copy only the encoded BMP into the game's `bitmaps/tracks/` and
+meta-workspace. Copy both PNGs into the game's `bitmaps/tracks/` and
 apply the proposed values to the exact runtime UnitDef when integration is wanted.
 `trackstretch=repeat_length/full_padded_width`; `trackstrength` controls lifetime.
 Off-center contacts need image recentering for integration because UnitDefs have
-no lateral track offset. Rendered BAR validation remains pending.
+no lateral track offset. PNG preserves RGB/alpha; only legacy BMPs use R/G
+brightness/opacity conversion. Normal depth alpha is stored data; the current
+engine shader uses normal alpha for glow and tracks initialize glow to zero.
+Rendered BAR normal lighting/orientation remains pending.
 
 From the meta-workspace, test math/encoding with `python -B -m unittest discover -s
 OBJ2S3O/tests -v` (NumPy required outside Blender), and run the real Stout trial:
 
 ```powershell
-& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python OBJ2S3O/tests/blender_track_integration.py -- --output OBJ2S3O/dist/track_trial/armstump
+& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python OBJ2S3O/tests/blender_track_integration.py -- --flip-albedo-y --output OBJ2S3O/dist/track_png_flip_trial/armstump
+& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' --background --factory-startup --disable-autoexec --python-exit-code 1 --python OBJ2S3O/tests/blender_track_integration.py -- --unit armacv --flip-albedo-y --output OBJ2S3O/dist/track_png_flip_trial/armacv
 ```
 
-The trial preserves the supplied private GLB and saves the track bundle. Its output BMP is 185 × 256 for the current
-Stout contact geometry. No game texture or UnitDef is changed.
+The trials preserve the supplied private GLBs and save 185 × 256 PNGs for Stout,
+274 × 256 for armacv. With `--flip-albedo-y`, they also compare an unflipped
+counterpart: albedo RGB changes, while contact alpha and the complete normal/depth
+PNG remain identical. No game texture or UnitDef is changed.
 
 ## Blender MCP workflow
 
@@ -214,6 +274,9 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.4.2:** add isolated left-contact bot footprint PNG pairs, 128x128 output with 50% linear occupancy, physical sizing/anchor metadata and a Bot Footprint panel; preserve the vehicle-track channel contract.
+- **0.4.1:** add Flip Albedo Y source sampling, recipe provenance and batch fingerprinting; correct the Stout/armacv trial albedo orientation while preserving contact/depth alpha, normals and source UVs.
+- **0.4.0:** replace geometry-only track BMPs with strict albedo/contact-alpha and source-normal/depth-alpha PNG pairs, sampled through evaluated UV/tangent frames; retain fixed 256-pixel height and artist gutters, emit version-2 recipes, and preserve source state.
 - **0.3.3:** select only the game repository for wrecks; bundle asset readers, remember wreck paths, use 0.10 default/0.30 maximum displacement, default to AO Only after vertex baking, clarify selected explode controls, and add static Wreck AO with fully occluded below-ground vertices.
 - **0.3.2:** expand artist-facing tooltips for AO, vehicle tracks and especially the wreck-generation workflow and damage controls.
 - **0.3.1:** correct ground AO plate PNG orientation for both compatibility modes. Simplify vehicle-track output to the BMP, raw contact PNG and JSON recipe; remove the track preview scene and separate preview and UnitDef files.

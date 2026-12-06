@@ -16,7 +16,7 @@ From this repository's root, build the installable ZIP:
 python package_glb_ao.py
 ```
 
-Install `dist/bar_glb_ao_v0.3.2.zip` through Blender's **Edit → Preferences →
+Install `dist/bar_glb_ao_v0.4.2.zip` through Blender's **Edit → Preferences →
 Add-ons → menu → Install from Disk**, enable **BAR GLB AO Baker**, and open
 the **GLB AO** tab in the 3D View sidebar (`N`). Restart Blender after updating
 an existing installation, then rebake to apply the current settings.
@@ -38,6 +38,13 @@ an existing installation, then rebake to apply the current settings.
    filename includes the full X/Z decal sizes, such as `model_6_6_aoplane.png`.
 
 Key conventions:
+
+The **Bot Footprint** subpanel exports isolated left contact subtrees as 128x128
+albedo/coverage and normal/depth PNG pairs with physical sizing metadata. The
+longest contact span fills 50% of the image side. The private game's
+`tools/bake_bot_footprints.py` inventories BOT movementclasses and exports every
+left leg from the new GLBs; artists handle BOS emission later. See the
+[add-on documentation](blender_glb_ao/README.md#bot-footprint-assets).
 
 - **Ray Samples** defaults to **1024** and cannot be set lower. The setting
   applies to both vertex and plate AO; larger values round up to multiples
@@ -106,6 +113,12 @@ For GLB files, the parser also reports the scene name, `s3ocompat` setting,
 scene metadata, and the hierarchy after applying the same axis and node
 transform conventions as the RecoilEngine GLTF importer. It uses only Python's
 standard library; external GLTF buffers are not supported.
+
+The GLB report includes model-wide `COLOR_0` histograms for red, green, blue,
+and alpha. Each channel has ten bins over [0, 1], with the upper endpoint 1
+included in the last bin. Counts cover every color vertex in each mesh
+primitive once, regardless of scene instances or primitive topology. Primitives
+without `COLOR_0` do not contribute; RGB colors use an implicit alpha of 1.
 
 # GUI usage:
 

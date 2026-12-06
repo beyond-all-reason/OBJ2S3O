@@ -216,13 +216,7 @@ def glb_read_accessor(gltf, binary_chunk, accessor_index):
     if not isinstance(accessor_index, int) or not 0 <= accessor_index < len(accessors):
         raise ValueError("GLB accessor index {} is invalid".format(accessor_index))
     accessor = accessors[accessor_index]
-    buffer_view_index = accessor.get("bufferView")
-    if buffer_view_index is None:
-        raise ValueError("sparse or missing-bufferView accessors are not supported")
     buffer_views = gltf.get("bufferViews") or []
-    if not 0 <= buffer_view_index < len(buffer_views):
-        raise ValueError("GLB bufferView index {} is invalid".format(buffer_view_index))
-    buffer_view = buffer_views[buffer_view_index]
 
     component_type = accessor.get("componentType")
     if component_type not in GLB_COMPONENT_TYPES:
@@ -237,34 +231,88 @@ def glb_read_accessor(gltf, binary_chunk, accessor_index):
     component_count = GLB_TYPE_COMPONENT_COUNTS[accessor_type]
     item_format = "<{}{}".format(component_count, format_character)
     item_size = struct.calcsize(item_format)
-    stride = buffer_view.get("byteStride") or item_size
-    if stride < item_size:
-        raise ValueError("GLB bufferView stride is smaller than its item size")
-
-    buffer_index = buffer_view.get("buffer", 0)
-    buffers = gltf.get("buffers") or []
-    if not 0 <= buffer_index < len(buffers):
-        raise ValueError("GLB buffer index {} is invalid".format(buffer_index))
-    buffer = buffers[buffer_index]
-    if buffer.get("uri") is not None:
-        raise ValueError("external GLTF buffers are not supported by the standalone parser")
-    if buffer_index != 0 or binary_chunk is None:
-        raise ValueError("GLB has no embedded binary data for buffer {}".format(buffer_index))
-
     count = accessor.get("count", 0)
     if not isinstance(count, int) or count < 0:
         raise ValueError("GLB accessor has an invalid count")
-    offset = (buffer_view.get("byteOffset") or 0) + (accessor.get("byteOffset") or 0)
-    required_size = 0 if count == 0 else (count - 1) * stride + item_size
-    check_range(binary_chunk, offset, required_size, "GLB accessor data")
 
-    values = []
-    for index in range(count):
-        value = struct.unpack_from(item_format, binary_chunk, offset + index * stride)
-        if accessor.get("normalized", False):
-            value = tuple(component * normalized_divisor for component in value)
-        values.append(value)
+    def read_view(view_index, byte_offset, item_count, fmt, size, use_stride):
+        if not isinstance(view_index, int) or not 0 <= view_index < len(buffer_views):
+            raise ValueError("GLB bufferView index {} is invalid".format(view_index))
+        view = buffer_views[view_index]
+        buffer_index = view.get("buffer", 0)
+        buffers = gltf.get("buffers") or []
+        if not isinstance(buffer_index, int) or not 0 <= buffer_index < len(buffers):
+            raise ValueError("GLB buffer index {} is invalid".format(buffer_index))
+        if buffers[buffer_index].get("uri") is not None:
+            raise ValueError("external GLTF buffers are not supported by the standalone parser")
+        if buffer_index != 0 or binary_chunk is None:
+            raise ValueError("GLB has no embedded binary data for buffer {}".format(buffer_index))
+        stride = (view.get("byteStride") or size) if use_stride else size
+        if stride < size:
+            raise ValueError("GLB bufferView stride is smaller than its item size")
+        required_size = 0 if item_count == 0 else (item_count - 1) * stride + size
+        view_length = view.get("byteLength", 0)
+        if byte_offset < 0 or byte_offset + required_size > view_length:
+            raise ValueError("GLB accessor data extends beyond its bufferView")
+        offset = (view.get("byteOffset") or 0) + byte_offset
+        check_range(binary_chunk, offset, required_size, "GLB accessor data")
+        return [struct.unpack_from(fmt, binary_chunk, offset + i * stride) for i in range(item_count)]
+
+    buffer_view_index = accessor.get("bufferView")
+    if buffer_view_index is None:
+        values = [(0,) * component_count for _ in range(count)]
+    else:
+        values = read_view(buffer_view_index, accessor.get("byteOffset", 0), count,
+                           item_format, item_size, True)
+    sparse = accessor.get("sparse")
+    if sparse is not None:
+        sparse_count = sparse.get("count")
+        if not isinstance(sparse_count, int) or not 0 <= sparse_count <= count:
+            raise ValueError("GLB sparse accessor has an invalid count")
+        indices = sparse["indices"]
+        index_type = indices.get("componentType")
+        if index_type not in (5121, 5123, 5125):
+            raise ValueError("GLB sparse accessor has an invalid index type")
+        index_format = "<" + GLB_COMPONENT_TYPES[index_type][0]
+        sparse_indices = read_view(indices["bufferView"], indices.get("byteOffset", 0),
+                                   sparse_count, index_format, struct.calcsize(index_format), False)
+        sparse_values = sparse["values"]
+        replacements = read_view(sparse_values["bufferView"], sparse_values.get("byteOffset", 0),
+                                 sparse_count, item_format, item_size, False)
+        previous = -1
+        for (index,), value in zip(sparse_indices, replacements):
+            if not previous < index < count:
+                raise ValueError("GLB sparse accessor indices are invalid")
+            values[index] = value
+            previous = index
+    if accessor.get("normalized", False):
+        values = [tuple(max(component * normalized_divisor, -1.0) for component in value)
+                  for value in values]
     return values
+
+
+def glb_color_histograms(gltf, binary_chunk):
+    """Count COLOR_0 vertices across mesh primitives, independent of node instances."""
+    histograms = {channel: [0] * 10 for channel in ("r", "g", "b", "a")}
+    vertex_count = 0
+    for mesh in gltf.get("meshes") or []:
+        for primitive in mesh.get("primitives", []):
+            accessor_index = (primitive.get("attributes") or {}).get("COLOR_0")
+            if accessor_index is None:
+                continue
+            colors = glb_read_accessor(gltf, binary_chunk, accessor_index)
+            accessor = gltf["accessors"][accessor_index]
+            if accessor.get("type") not in ("VEC3", "VEC4"):
+                raise ValueError("GLB COLOR_0 accessor is not a VEC3 or VEC4")
+            for color in colors:
+                rgba = color if len(color) == 4 else color + (1.0,)
+                for channel, value in zip(histograms, rgba):
+                    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                        raise ValueError("GLB COLOR_0 values must be finite and between 0 and 1")
+                    histograms[channel][min(int(value * 10), 9)] += 1
+            vertex_count += len(colors)
+    return {"vertex_count": vertex_count, "bin_edges": [i / 10 for i in range(11)],
+            "channels": histograms}
 
 
 def glb_piece_geometry(gltf, binary_chunk, node, bake_matrix):
@@ -576,6 +624,7 @@ def dump_glb(filename, data):
         "midpoint": midpoint,
         "height": height,
         "textures": textures,
+        "color_0_histograms": glb_color_histograms(gltf, binary_chunk),
         "pieces": [root_piece],
     }
 

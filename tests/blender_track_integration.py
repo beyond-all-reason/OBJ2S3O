@@ -1,6 +1,6 @@
 """Blender 5.2 --background --factory-startup --disable-autoexec --python this_file.
 
-Uses armstump without modifying it. Optional -- --output <folder> retains a
+Uses armstump or armacv without modifying it. Optional -- --output <folder> retains a
 generated bundle; otherwise use a temporary folder.
 """
 import argparse
@@ -20,6 +20,8 @@ REPO = Path(__file__).resolve().parents[1]
 args = argparse.ArgumentParser()
 args.add_argument('--output', type=Path)
 args.add_argument('--package', type=Path, help='Test the built install ZIP instead of the source package')
+args.add_argument('--unit', choices=('armstump', 'armacv'), default='armstump')
+args.add_argument('--flip-albedo-y', action='store_true', help='Correct vertically flipped source albedo before projection')
 options = args.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
 sys.path.insert(0, str(options.package.resolve()) if options.package else str(REPO))
 import blender_glb_ao as addon
@@ -37,13 +39,38 @@ for cls in addon.track_ui.CLASSES:
         assert len(description) > 100
 print('PASS: track panel operators register, reload and unregister')
 
-source = REPO.parent / 'Beyond-All-Reason-Private/objects3d/UnitsV2/armstump.glb'
+# Source RGB values must bypass Blender display/gamma transforms; private image
+# loading must also leave existing images and their color spaces untouched.
+with tempfile.TemporaryDirectory(prefix='bar_track_image_input_') as input_folder:
+    image_path = Path(input_folder) / 'source.png'
+    rgb = np.array([[[20, 128, 240], [230, 64, 10]]], dtype=np.uint8)
+    addon.tracks.write_png(image_path, rgb)
+    existing = bpy.data.images.load(str(image_path), check_existing=False)
+    try:
+        images_before = set(bpy.data.images)
+        color_space = existing.colorspace_settings.name
+        pixels = addon.track_ui.image_pixels(image_path)
+        np.testing.assert_allclose(pixels[:, :, :3], rgb / 255, atol=1e-6)
+        assert set(bpy.data.images) == images_before
+        assert existing.colorspace_settings.name == color_space
+    finally:
+        bpy.data.images.remove(existing)
+print('PASS: raw RGB input sampling preserves texture bytes and existing image state')
+
+game = REPO.parent / 'Beyond-All-Reason-Private'
+source = game / f'objects3d/UnitsV2/{options.unit}.glb'
 source_bytes = source.read_bytes()
 root = addon.load_glb(bpy.context, source)
 bpy.context.view_layer.update()
 scene = bpy.context.scene
 settings = scene.glb_tracks
-settings.source_normal = str(REPO.parent / 'Beyond-All-Reason-Private/unittextures/novelpbr/Armada_T1_Units_Normal.dds')
+assert settings.flip_albedo_y is False
+settings.flip_albedo_y = options.flip_albedo_y
+extras = json.loads(root['bar_ao_extras'])
+atlas = Path(extras['tex1']).stem.removesuffix('_Color')
+settings.source_albedo = str(game / f'unittextures/novelpbr/{atlas}_Albedo.dds')
+settings.source_normal = str(game / f'unittextures/novelpbr/{atlas}_Normal.dds')
+settings.normal_packing = 'RG'
 assert settings.contact_height == 1
 assert settings.padding_percent == 10
 scene.frame_set(11, subframe=0.25)
@@ -53,6 +80,8 @@ targets = addon.baking.objects_for_model(bpy.context, scene.glb_ao)
 def signature():
     return {obj.name: (addon.baking.mesh_signature(obj.data), list(obj.data.materials),
                       [list(row) for row in obj.matrix_world],
+                      {layer.name: [tuple(item.uv) for item in layer.data] for layer in obj.data.uv_layers},
+                      [tuple(item.vector) for item in obj.data.corner_normals],
                       [list(v.color) for v in obj.data.color_attributes['COLOR_0'].data]) for obj in targets}
 
 
@@ -61,16 +90,18 @@ selection = list(bpy.context.selected_objects)
 active = bpy.context.view_layer.objects.active
 triangles, _, basis, sign = addon.track_ui.model_triangles(bpy.context)
 assert sign == 1
-assert len(triangles) > 1000
+assert len(triangles) > 100
 projected = addon.tracks.project_contact(triangles)
 print('CONTACT_MEASUREMENTS', json.dumps({key: projected[key] for key in ('width', 'length', 'bounds', 'sample_height_range')}))
-assert 25 < projected['width'] < 32
-assert 0 < projected['length'] <= 38, 'Contact length cannot exceed the measured full model bounds'
+assert projected['width'] > 0 and projected['length'] > 0
 assert projected['sample_height_range'][1] < 1
 # Central hull is not a contact surface in Stout.
-assert projected['coverage'][128].sum() == 0
+if options.unit == 'armstump':
+    assert 25 < projected['width'] < 32
+    assert projected['length'] <= 38
+    assert projected['coverage'][128].sum() == 0
 assert projected['coverage'].sum() > 1000
-print('PASS: actual armstump below-one-unit projection excludes suspended hull and turret')
+print(f'PASS: actual {options.unit} below-one-unit contact projection')
 
 # Physical units retain root scale; translation/rotation do not change root-frame bounds.
 saved_matrix = root.matrix_world.copy()
@@ -92,8 +123,9 @@ print('PASS: physical root scale, transformed root and explicit forward conventi
 temporary = tempfile.TemporaryDirectory(prefix='bar_track_trial_') if options.output is None else None
 folder = options.output.resolve() if options.output else Path(temporary.name)
 folder.mkdir(parents=True, exist_ok=True)
-filepath = folder / 'armstump_tracks_generated.bmp'
+filepath = folder / f'{options.unit}_tracks_generated.png'
 try:
+    images_before = set(bpy.data.images)
     assert bpy.ops.glb_ao.bake_track(filepath=str(filepath)) == {'FINISHED'}
     assert source.read_bytes() == source_bytes
     assert signature() == before
@@ -107,21 +139,37 @@ try:
     contact_span = report['projection']['bounds']['contact_max'][0] - report['projection']['bounds']['contact_min'][0]
     assert abs(report['tracks']['width'] - contact_span * 1.2) < 1e-8
     assert report['settings']['contact_height'] == 1
+    assert report['settings']['flip_albedo_y'] == options.flip_albedo_y
     materials = report['sources']['materials']
-    assert materials['references']['tex1'] == 'Armada_T1_Units_Color.dds'
-    assert materials['references']['tex2'] == 'Armada_T1_Units_Other.dds'
-    assert any('Armada_T1_Units_Normal.dds' in path for path in materials['normal_candidates'])
-    assert Path(materials['selected_normal']['path']).parts[-2:] == ('novelpbr', 'Armada_T1_Units_Normal.dds')
-    assert materials['normal_used_for_track'] is False
+    assert materials['references']['tex1'] == extras['tex1']
+    assert materials['references']['tex2'] == extras['tex2']
+    assert any(atlas + '_Normal.dds' in path for path in materials['normal_candidates'])
+    assert Path(materials['selected_normal']['path']).parts[-2:] == ('novelpbr', atlas + '_Normal.dds')
+    assert materials['normal_used_for_track'] is True
+    assert materials['selected_albedo']['flip_y'] == options.flip_albedo_y
+    assert materials['selected_albedo']['sha256'] == hashlib.sha256(Path(settings.source_albedo).read_bytes()).hexdigest()
+    assert set(bpy.data.images) == images_before
     assert report['stages']['runtime']['status'] == 'pending'
-    assert 0.04 < report['projection']['sample_height_range'][0] < 0.05
+    if options.unit == 'armstump':
+        assert 0.04 < report['projection']['sample_height_range'][0] < 0.05
     image = bpy.data.images.load(str(filepath), check_existing=False)
-    pixels = np.array(image.pixels[:]).reshape(256, -1, 4)
+    image.colorspace_settings.name = 'Non-Color'
+    pixels = np.flipud(np.array(image.pixels[:]).reshape(256, -1, 4))
     assert image.size[1] == 256
     assert image.size[0] == round(256 * report['tracks']['repeat_length'] / report['tracks']['width'])
-    # Blender's BMP reader must see B=0; raw file RGB encoding bypasses color management.
-    assert np.max(pixels[:, :, 2]) == 0
-    assert np.max(pixels[:20, :, 1]) == 0 and np.max(pixels[-20:, :, 1]) == 0
+    np.testing.assert_allclose(pixels[:, :, 3], np.rint(projected['coverage'] * 255) / 255, atol=1e-6)
+    assert np.max(pixels[:, :, 2]) > 0
+    assert len(np.unique(np.rint(pixels[:, :, :3] * 255).reshape(-1, 3), axis=0)) > 20
+    assert np.max(pixels[:20, :, 3]) == 0 and np.max(pixels[-20:, :, 3]) == 0
+    bpy.data.images.remove(image)
+    image = bpy.data.images.load(str(filepath.with_name(filepath.stem + '_normal.png')), check_existing=False)
+    image.colorspace_settings.name = 'Non-Color'
+    normal_pixels = np.flipud(np.array(image.pixels[:]).reshape(256, -1, 4))
+    np.testing.assert_allclose(normal_pixels[:, :, 3], np.rint(projected['depth'] * 255) / 255, atol=1e-6)
+    assert np.min(normal_pixels[:, :, 2]) >= 0.498
+    assert len(np.unique(np.rint(normal_pixels[:, :, :3] * 255).reshape(-1, 3), axis=0)) > 20
+    np.testing.assert_allclose(normal_pixels[projected['coverage'] == 0, :3],
+        np.broadcast_to(np.array([128, 128, 255]) / 255, normal_pixels[projected['coverage'] == 0, :3].shape), atol=1e-6)
     bpy.data.images.remove(image)
     class Layout:
         def prop(self, owner, name):
@@ -134,11 +182,36 @@ try:
             return self
     addon.track_ui.TRACK_PT_panel.draw(SimpleNamespace(layout=Layout()), bpy.context)
     print('PASS: panel controls bind registered properties/operators after generation')
-    assert set(report['outputs']) == {'bmp', 'contact'}
+    assert set(report['outputs']) == {'albedo', 'normal'}
     assert set(report['tracks']['unitdef']) == {'leavetracks', 'tracktype', 'trackwidth', 'trackoffset', 'trackstretch', 'trackstrength'}
-    assert {p.name for p in folder.glob(filepath.stem + '*')} == {filepath.name, filepath.stem + '_contact.png', filepath.stem + '.json'}
-    print('PASS: actual operator writes BMP/contact/JSON and preserves source, state, materials, geometry and vertex AO')
-    print('PASS: GLB tex1/tex2 metadata resolves external textures and records the verified novelpbr normal map')
+    assert {p.name for p in folder.glob(filepath.stem + '*')} == {filepath.name, filepath.stem + '_normal.png', filepath.stem + '.json'}
+    print('PASS: operator writes projected albedo/mask + normal/depth PNGs and JSON; preserves source, scene, images, UVs and vertex AO')
+    print('PASS: effective PBR albedo and normal atlases are sampled and hashed')
+    if options.flip_albedo_y:
+        # Compare actual operator outputs with only the albedo control changed.
+        # Source UVs, output contact mask and the entire normal/depth PNG must
+        # remain identical; a source flip is not a flip of the finished decal.
+        saved_ui = settings.manifest, settings.summary
+        normal_path = filepath.with_name(filepath.stem + '_normal.png')
+        try:
+            settings.flip_albedo_y = False
+            with tempfile.TemporaryDirectory(prefix='bar_track_albedo_orientation_') as comparison_folder:
+                regular_path = Path(comparison_folder) / filepath.name
+                assert bpy.ops.glb_ao.bake_track(filepath=str(regular_path)) == {'FINISHED'}
+                assert regular_path.read_bytes() != filepath.read_bytes()
+                assert regular_path.with_name(regular_path.stem + '_normal.png').read_bytes() == normal_path.read_bytes()
+                image = bpy.data.images.load(str(regular_path), check_existing=False)
+                try:
+                    image.colorspace_settings.name = 'Non-Color'
+                    regular_pixels = np.flipud(np.array(image.pixels[:]).reshape(256, -1, 4))
+                    np.testing.assert_array_equal(regular_pixels[:, :, 3], pixels[:, :, 3])
+                finally:
+                    bpy.data.images.remove(image)
+        finally:
+            settings.flip_albedo_y = True
+            settings.manifest, settings.summary = saved_ui
+        assert signature() == before
+        print('PASS: Flip Albedo Y changes source color sampling only; contact alpha and normal/depth PNG are identical')
     with tempfile.TemporaryDirectory(prefix='bar_track_export_check_') as export_folder:
         exported_path = Path(export_folder) / 'authoring_export.glb'
         assert bpy.ops.glb_ao.export_new(filepath=str(exported_path)) == {'FINISHED'}

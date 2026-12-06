@@ -2,10 +2,10 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 3, 3),
+    'version': (0, 4, 2),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
-    'description': 'Bake vertex AO, ground plates and vehicle tracks; generate Armada GLB wreck bundles',
+    'description': 'Bake vertex AO, ground plates, vehicle tracks and bot footprints; generate Armada GLB wreck bundles',
     'category': 'Import-Export',
 }
 
@@ -17,11 +17,14 @@ import tempfile
 # Refresh helpers before binding classes and operators to the updated code.
 if 'bpy' in locals():
     import importlib
-    from . import glb, baking, tracks, track_ui, wreck_ui
+    from . import glb, baking, tracks, track_ui, footprint_contacts, footprints, footprint_ui, wreck_ui
     importlib.reload(glb)
     importlib.reload(baking)
     importlib.reload(tracks)
     importlib.reload(track_ui)
+    importlib.reload(footprint_contacts)
+    importlib.reload(footprints)
+    importlib.reload(footprint_ui)
     importlib.reload(wreck_ui)
 
 import bpy
@@ -30,7 +33,7 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty, IntProperty,
 from bpy_extras.io_utils import ImportHelper, ExportHelper
 
 from .glb import GLB, ID_ATTRIBUTE
-from . import baking, tracks, track_ui, wreck_ui
+from . import baking, tracks, track_ui, footprints, footprint_ui, wreck_ui
 
 
 class GLBAOSettings(bpy.types.PropertyGroup):
@@ -429,7 +432,7 @@ class GLBAO_OT_export(SafeOperator, bpy.types.Operator, ExportHelper):
             # from this NEW authoring export, without touching geometry.
             output = GLB.read(self.filepath)
             for scene in output.document.get('scenes', []):
-                for name in ('glb_ao', 'glb_wreck', 'glb_tracks'):
+                for name in ('glb_ao', 'glb_wreck', 'glb_tracks', 'glb_footprints'):
                     scene.get('extras', {}).pop(name, None)
             Path(self.filepath).write_bytes(output.encode(output.document, output.binary))
         finally:
@@ -497,10 +500,12 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.glb_ao = PointerProperty(type=GLBAOSettings)
     track_ui.register()
+    footprint_ui.register()
     wreck_ui.register()
 
 
 def unregister():
+    footprint_ui.unregister()
     wreck_ui.unregister()
     track_ui.unregister()
     for obj in list(bpy.data.objects):

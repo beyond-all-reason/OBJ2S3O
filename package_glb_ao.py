@@ -4,13 +4,13 @@ import zipfile
 
 root = Path(__file__).resolve().parent
 package = root / 'blender_glb_ao'
-destination = root / 'dist' / 'bar_glb_ao_v0.3.3.zip'
+destination = root / 'dist' / 'bar_glb_ao_v0.4.2.zip'
 skill = root.parent / 'BAR-Dev-MCP' / 'skills' / 'bar-generate-wrecks'
 if not (skill / 'scripts' / '__init__.py').is_file():
     raise SystemExit('Packaging requires the canonical BAR-Dev-MCP wreck skill next to OBJ2S3O')
 destination.parent.mkdir(exist_ok=True)
 with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
-    for name in ('__init__.py', 'glb.py', 'baking.py', 'tracks.py', 'track_ui.py', 'wreck_ui.py', 'README.md', 'LICENSE'):
+    for name in ('__init__.py', 'glb.py', 'baking.py', 'tracks.py', 'track_ui.py', 'footprint_contacts.py', 'footprints.py', 'footprint_ui.py', 'wreck_ui.py', 'README.md', 'LICENSE'):
         path = package / name
         archive.write(path, f'blender_glb_ao/{name}')
     # Canonical wreck workflow belongs to BAR-Dev-MCP. Include a portable snapshot

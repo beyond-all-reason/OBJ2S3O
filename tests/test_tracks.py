@@ -96,17 +96,104 @@ class TrackTests(unittest.TestCase):
     def test_bundle_records_physical_settings_and_runtime_pending(self):
         projection = tracks.project_contact(patch(-4, 4, -2, 2, 0), padding=0)
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'sample_tracks.bmp'
-            report, manifest = tracks.save_bundle(path, projection, tracks.encode_track(projection), {'settings': {'lifetime': 6}})
+            path = Path(folder) / 'sample_tracks_generated.png'
+            rgba = np.zeros((*projection['coverage'].shape, 4), dtype=np.uint8)
+            report, manifest = tracks.save_bundle(path, projection, rgba, rgba, {'settings': {'lifetime': 6}})
             self.assertEqual(report['tracks']['unitdef']['trackstretch'], 0.5)
             self.assertEqual(report['stages']['runtime']['status'], 'pending')
-            self.assertEqual(json.loads(manifest.read_text())['outputs']['bmp']['path'], str(path.resolve()))
-            self.assertEqual(set(report['outputs']), {'bmp', 'contact'})
+            self.assertEqual(json.loads(manifest.read_text())['outputs']['albedo']['path'], str(path.resolve()))
+            self.assertEqual(set(report['outputs']), {'albedo', 'normal'})
             self.assertEqual({p.name for p in Path(folder).iterdir()},
-                             {'sample_tracks.bmp', 'sample_tracks_contact.png', 'sample_tracks.json'})
+                             {'sample_tracks_generated.png', 'sample_tracks_generated_normal.png', 'sample_tracks_generated.json'})
             self.assertEqual(json.loads(manifest.read_text())['tracks']['unitdef'], report['tracks']['unitdef'])
             for output in report['outputs'].values():
                 self.assertTrue(Path(output['path']).is_file())
+            for name in ('sample.bmp', 'sample.png', 'Sample_tracks_generated.png', 'sample_tracks_generated_normal.png'):
+                with self.assertRaisesRegex(ValueError, 'filename'):
+                    tracks.save_bundle(Path(folder) / name, projection, rgba, rgba, {'settings': {'lifetime': 6}})
+
+    def test_depth_alpha_clamps_and_fades_above_ground(self):
+        for height, expected in ((-2, 1), (0, 1), (0.25, 0.75), (0.5, 0.5), (0.999, 0.001)):
+            projection = tracks.project_contact(patch(-1, 1, -1, 1, height), padding=0)
+            np.testing.assert_allclose(projection['depth'], expected)
+        translated = tracks.project_contact(patch(-1, 1, -1, 1, 10.5), ground=10, padding=0)
+        np.testing.assert_allclose(translated['depth'], 0.5)
+        padded = tracks.project_contact(patch(-1, 1, -1, 1, 0.5))
+        np.testing.assert_allclose(padded['depth'], padded['coverage'] * 0.5)
+        for height, expected in ((0.5, 0.5), (1, 0), (1.5, 0)):
+            taller = tracks.project_contact(patch(-1, 1, -1, 1, height), contact_height=2, padding=0)
+            np.testing.assert_allclose(taller['depth'], expected)
+
+    def test_uv_transfer_lowest_hit_colors_normal_basis_and_depth(self):
+        geometry = patch(-1, 1, -1, 1, 0.2) + patch(-1, 1, -1, 1, 0.8)
+        projection = tracks.project_contact(geometry, resolution=16, padding=0)
+        # Bottom layer samples red; higher overlapping layer samples green.
+        uvs = np.array([[[0.25, 0.5]] * 3] * 2 + [[[0.75, 0.5]] * 3] * 2)
+        n = np.tile((0, 0, -1), (4, 3, 1))
+        t = np.tile((1, 0, 0), (4, 3, 1))
+        b = np.tile((0, -1, 0), (4, 3, 1))
+        # Alpha in source tex1 is team color, deliberately zero here.
+        albedo = np.array([[[1, 0, 0, 0], [0, 1, 0, 0]]], dtype=float)
+        source_normal = np.array([[[0.8, 0.5, 0.9]]])  # tangent (0.6, 0, 0.8)
+        rgba, normal = tracks.project_material(projection, uvs, n, t, b, albedo, source_normal)
+        np.testing.assert_array_equal(rgba, np.broadcast_to([255, 0, 0, 255], rgba.shape))
+        # +right normal maps to decal -green; underside Z becomes upward.
+        np.testing.assert_array_equal(normal, np.broadcast_to([128, 51, 230, 204], normal.shape))
+        # Mirrored UV bitangent and DirectX green must both be respected.
+        source_normal = np.array([[[0.5, 0.8, 0.9]]])
+        _, gl = tracks.project_material(projection, uvs, n, t, b, albedo, source_normal)
+        _, dx = tracks.project_material(projection, uvs, n, t, b, albedo, source_normal, 'DIRECTX')
+        np.testing.assert_array_equal(gl[:, :, 0], 51)
+        np.testing.assert_array_equal(dx[:, :, 0], 204)
+        _, rg = tracks.project_material(projection, uvs, n, t, b, albedo, source_normal, normal_packing='RG')
+        np.testing.assert_allclose(gl, rg, atol=1)  # equivalent vectors at a byte-rounding boundary
+
+    def test_sloped_triangle_uvs_survive_contact_clipping(self):
+        projection = tracks.project_contact([[[-1, 0, 0], [1, 0, 0], [0, 2, 2]]], padding=0, resolution=16)
+        selected = projection['hit_triangles'] >= 0
+        np.testing.assert_array_equal(projection['hit_triangles'][selected], 0)
+        # Original vertex 2 remains at y=2, even though clipped bounds end at y=1.
+        w2 = projection['barycentric'][selected, 2]
+        self.assertTrue(np.all(w2 < 0.5))
+        self.assertTrue(np.all(w2 > 0))
+
+    def test_texture_row_orientation_repeat_and_linear_light_filtering(self):
+        # Source array is bottom-up, while output rows increase toward right.
+        texture = np.array([[[1, 0, 0], [0, 1, 0]], [[0, 0, 1], [1, 1, 1]]], dtype=float)
+        sampled = tracks.sample_texture(texture, [[0.25, 0.25], [0.25, 0.75], [1.75, -0.75]])
+        np.testing.assert_array_equal(sampled, [[1, 0, 0], [0, 0, 1], [0, 1, 0]])
+        projection = tracks.project_contact(patch(-1, 1, -1, 1, 0), padding=0, resolution=8)
+        uvs = np.full((2, 3, 2), 0.5)
+        n = np.tile((0, 0, 1), (2, 3, 1))
+        t = np.tile((1, 0, 0), (2, 3, 1))
+        b = np.tile((0, 1, 0), (2, 3, 1))
+        albedo = np.array([[[0, 0, 0], [1, 1, 1]]], dtype=float)
+        normal_map = np.array([[[0.5, 0.5, 1]]])
+        rgba, normal = tracks.project_material(projection, uvs, n, t, b, albedo, normal_map)
+        np.testing.assert_array_equal(rgba, np.broadcast_to([188, 188, 188, 255], rgba.shape))
+        np.testing.assert_array_equal(normal, np.broadcast_to([128, 128, 255, 255], normal.shape))
+
+    def test_flip_albedo_y_corrects_source_v_without_changing_normals_or_masks(self):
+        geometry = patch(-2, -0.5, -1, 1, 0.25) + patch(0.5, 2, 0, 1, 0.75)
+        projection = tracks.project_contact(geometry, resolution=16)
+        uvs = np.tile((0.5, 0.25), (4, 3, 1))
+        original_uvs = uvs.copy()
+        n = np.tile((0, 0, -1), (4, 3, 1))
+        t = np.tile((1, 0, 0), (4, 3, 1))
+        b = np.tile((0, -1, 0), (4, 3, 1))
+        # Both maps vary vertically, so flipping the shared UVs would also
+        # incorrectly change the normal result. Unit alpha is ignored.
+        albedo = np.array([[[1, 0, 0, 0]], [[0, 0, 1, 1]]], dtype=float)
+        normal_map = np.array([[[0.8, 0.5, 0.9]], [[0.5, 0.8, 0.9]]])
+        regular, regular_normal = tracks.project_material(projection, uvs, n, t, b, albedo, normal_map)
+        flipped, flipped_normal = tracks.project_material(projection, uvs, n, t, b, albedo, normal_map,
+            flip_albedo_y=True)
+        contact = projection['coverage'] > 0
+        np.testing.assert_array_equal(regular[contact, :3], np.tile([255, 0, 0], (contact.sum(), 1)))
+        np.testing.assert_array_equal(flipped[contact, :3], np.tile([0, 0, 255], (contact.sum(), 1)))
+        np.testing.assert_array_equal(flipped[:, :, 3], regular[:, :, 3])
+        np.testing.assert_array_equal(flipped_normal, regular_normal)
+        np.testing.assert_array_equal(uvs, original_uvs)
 
     def test_invalid_geometry_and_settings_fail(self):
         for triangles in ([[[0, 0, 0]]], [[[0, 0, 0], [1, 0, 0], [2, 0, 0]]],
