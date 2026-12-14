@@ -56,7 +56,7 @@ class FootprintSettings(bpy.types.PropertyGroup):
     summary: StringProperty(name='Footprint Result')
 
 
-def bake_footprint(context, filepath):
+def bake_footprint(context, filepath, export_source=False):
     ao, settings, material = context.scene.glb_ao, context.scene.glb_footprints, context.scene.glb_tracks
     if ao.root is None:
         raise ValueError('Load a GLB or choose its model root first')
@@ -86,6 +86,7 @@ def bake_footprint(context, filepath):
         material.normal_y, material.normal_packing, flip_albedo_y=material.flip_albedo_y)
     raw_hashes = {label: hashlib.sha256(pixels.tobytes()).hexdigest()
                   for label, pixels in (('albedo_rgba', albedo), ('normal_rgba', normal))}
+    source_outputs = footprints.save_source_maps(bpy.path.abspath(filepath), albedo, normal) if export_source else None
     values = {name: getattr(settings, 'postprocess_enabled' if name == 'enabled' else name)
               for name in DEFAULTS}
     albedo, normal, postprocess = footprint_postprocess.process(albedo, normal,
@@ -125,6 +126,8 @@ def bake_footprint(context, filepath):
                     'status': 'asset recipe only; no registry, atlas or script edits',
                     'normal_alpha_compatibility': 'zero self-illumination, matching the footprint shader'},
         'postprocess': postprocess}
+    if source_outputs is not None:
+        metadata['source_outputs'] = source_outputs
     report, manifest = footprints.save_bundle(bpy.path.abspath(filepath), projection, albedo, normal, metadata)
     settings.manifest = str(manifest)
     settings.summary = f"128 × 128; image {projection['width']:.3f} world units; contact {piece.name}"

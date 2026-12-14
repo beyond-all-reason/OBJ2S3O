@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = '_bar_footprint_tests'
@@ -88,6 +89,23 @@ class FootprintTests(unittest.TestCase):
             self.assertEqual(Path(data['outputs']['normal']['path']).name, 'f_test_foot_l_n.png')
             self.assertEqual(json.loads(manifest.read_text())['projection']['image_size'], [128, 128])
 
+    def test_source_maps_preserve_raw_pixels_and_contact_coverage(self):
+        albedo = np.zeros((8, 8, 4), dtype=np.uint8)
+        normal = np.zeros_like(albedo)
+        albedo[3, 4] = [25, 100, 200, 128]
+        normal[3, 4] = [30, 80, 240, 64]
+        with tempfile.TemporaryDirectory() as folder:
+            source = footprints.save_source_maps(Path(folder) / 'f_test_foot_l_a.png', albedo, normal)
+            self.assertEqual({key: Path(item['path']).name for key, item in source.items()}, {
+                'albedo': 'source_f_test_foot_l_a.png', 'normal': 'source_f_test_foot_l_n.png',
+                'contact': 'source_f_test_foot_l_contact.png'})
+            with Image.open(source['albedo']['path']) as image:
+                np.testing.assert_array_equal(np.asarray(image), albedo)
+            with Image.open(source['normal']['path']) as image:
+                np.testing.assert_array_equal(np.asarray(image), normal)
+            with Image.open(source['contact']['path']) as image:
+                np.testing.assert_array_equal(np.asarray(image), np.repeat(albedo[:, :, 3, None], 3, axis=2))
+
     def test_explicit_bounds_cannot_clip_contact(self):
         with self.assertRaisesRegex(ValueError, 'contain all contact'):
             tracks.project_contact(patch(-2, 2, -4, 4, 0), image_bounds=[[-1, 1], [-4, 4]])
@@ -142,25 +160,52 @@ class FootprintTests(unittest.TestCase):
             self.assertEqual(len(rows[0]['contacts']), 2)
             self.assertEqual([row['unit'] for row in missing], ['missing'])
 
-    def test_overwrite_refuses_unexpected_artist_files_before_using_blender(self):
+    def test_flat_output_overwrite_protects_unrelated_and_modified_files(self):
         import bake_bot_footprints as batch
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / 'walker.glb'
             source.write_bytes(b'preserved source')
             output = root / 'output'
-            destination = output / 'objects3d/UnitsV2/walker'
-            destination.mkdir(parents=True)
-            data = {'mode': 'footprints', 'sources': {'model': str(source)}, 'outputs': {}}
-            (destination / 'f_walker_foot_l_a.json').write_text(json.dumps(data))
-            (destination / 'model_structure.json').write_text('{}')
-            artist = destination / 'artist_work.png'
+            output.mkdir()
+            stage = root / 'stage'
+            stage.mkdir()
+            artist = output / 'artist_work.png'
             artist.write_bytes(b'preserve this')
-            args = types.SimpleNamespace(output_dir=output, overwrite=True)
-            row = {'source': str(source), 'relative_model': 'objects3d/UnitsV2/walker.glb'}
-            with self.assertRaisesRegex(FileExistsError, 'unexpected or missing files'):
-                batch.bake_one(None, None, args, row)
+            for name in ('f_walker_foot_l_a.png', 'f_walker_foot_l_n.png', 'source_f_walker_foot_l_contact.png'):
+                (stage / name).write_bytes(name.encode())
+            data = {'mode': 'footprints', 'sources': {'model': str(source)}, 'outputs': {
+                kind: {'path': str(output / name), 'sha256': batch.common.digest(stage / name)}
+                for kind, name in (('albedo', 'f_walker_foot_l_a.png'), ('normal', 'f_walker_foot_l_n.png'))}}
+            source_name = 'source_f_walker_foot_l_contact.png'
+            data['source_outputs'] = {'contact': {'path': str(output / source_name), 'sha256': batch.common.digest(stage / source_name)}}
+            (stage / 'f_walker_foot_l_a.json').write_text(json.dumps(data))
+            (stage / 'walker_model_structure.json').write_text('{}')
+            batch.publish_bundle(output, stage, root / 'backup1', source, 'walker', 'walker_model_structure.json', False)
+            self.assertTrue((output / 'f_walker_foot_l_a.png').is_file())
             self.assertEqual(artist.read_bytes(), b'preserve this')
+            for pattern in ('f_walker*', 'source_f_walker*'):
+                for path in output.glob(pattern):
+                    (stage / path.name).write_bytes(path.read_bytes())
+            (stage / 'walker_model_structure.json').write_text('{}')
+            with self.assertRaisesRegex(FileExistsError, 'Output already exists'):
+                batch.publish_bundle(output, stage, root / 'backup2', source, 'walker', 'walker_model_structure.json', False)
+            (output / 'f_walker_foot_l_a.png').write_bytes(b'artist edit')
+            with self.assertRaisesRegex(FileExistsError, 'missing or modified'):
+                batch.publish_bundle(output, stage, root / 'backup3', source, 'walker', 'walker_model_structure.json', True)
+            self.assertEqual((output / 'f_walker_foot_l_a.png').read_bytes(), b'artist edit')
+            (output / 'f_walker_foot_l_a.png').write_bytes((stage / 'f_walker_foot_l_a.png').read_bytes())
+            (output / source_name).write_bytes(b'changed source')
+            with self.assertRaisesRegex(FileExistsError, 'missing or modified'):
+                batch.publish_bundle(output, stage, root / 'backup_source', source, 'walker', 'walker_model_structure.json', True)
+            (output / source_name).write_bytes((stage / source_name).read_bytes())
+            batch.publish_bundle(output, stage, root / 'backup4', source, 'walker', 'walker_model_structure.json', True)
+            self.assertEqual(artist.read_bytes(), b'preserve this')
+            (stage / 'f_walker_foot_l_a.png').write_bytes(b'other model')
+            other_source = root / 'other/walker.glb'
+            with self.assertRaisesRegex(FileExistsError, 'unrecognized files'):
+                batch.publish_bundle(output, stage, root / 'backup5', other_source, 'walker', 'walker_model_structure.json', True)
+            self.assertNotEqual((output / 'f_walker_foot_l_a.png').read_bytes(), b'other model')
 
 
 class PostprocessTests(unittest.TestCase):

@@ -4,7 +4,7 @@ import zipfile
 
 root = Path(__file__).resolve().parent
 package = root / 'blender_glb_ao'
-destination = root / 'dist' / 'bar_glb_ao_v0.4.3.zip'
+destination = root / 'dist' / 'bar_glb_ao_v0.4.4.zip'
 skill = root.parent / 'BAR-Dev-MCP' / 'skills' / 'bar-generate-wrecks'
 if not (skill / 'scripts' / '__init__.py').is_file():
     raise SystemExit('Packaging requires the canonical BAR-Dev-MCP wreck skill next to OBJ2S3O')

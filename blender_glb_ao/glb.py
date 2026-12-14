@@ -110,6 +110,29 @@ class GLB:
                 yield mi, pi, base, count
                 base += count
 
+    def validate_wreck_geometry(self):
+        """Reject layouts that Recoil's per-piece GLTF index reader scrambles."""
+        doc = self.document
+        nodes = [node for node in doc.get('nodes', []) if 'mesh' in node]
+        if len(nodes) != 1 or doc.get('skins') or doc.get('animations'):
+            raise ValueError('Expected one static mesh-bearing wreck node without skins or animations')
+        mesh = doc['meshes'][nodes[0]['mesh']]
+        if len(mesh.get('primitives', [])) != 1:
+            raise ValueError('Wreck mesh must have exactly one primitive for Recoil')
+        primitive = mesh['primitives'][0]
+        if primitive.get('mode', 4) != 4:
+            raise ValueError('Wreck primitive must contain triangles')
+        count = doc['accessors'][primitive['attributes']['POSITION']]['count']
+        index = primitive.get('indices')
+        if index is None:
+            raise ValueError('Wreck primitive must have an index accessor')
+        accessor = doc['accessors'][index]
+        if accessor['type'] != 'SCALAR' or accessor['componentType'] not in (5121, 5123, 5125):
+            raise ValueError('Invalid wreck index accessor')
+        indices = self.accessor(index)
+        if not indices or len(indices) % 3 or any(row[0] >= count for row in indices):
+            raise ValueError('Wreck triangle indices are empty, incomplete or out of range')
+
     @staticmethod
     def _encode_values(values, component, kind):
         fmt = '<' + COMPONENTS[component][0] * WIDTHS[kind]

@@ -198,6 +198,13 @@ patch game definitions or shaders. The existing Armada PBR dead treatment is ret
 continuous wreck-red material verification is a separate integration step, and alpha
 AO rendering remains deferred. Full procedures and current limits are in the skill.
 
+Generated wreck GLBs contain one indexed triangle primitive. Recoil currently misreads
+indices when a mesh contains multiple primitives, which material slots can create even
+after joining objects. Export uses a temporary material-free mesh; the editable blend
+keeps its materials, UVs and vertex colors. The game supplies its PBR material. For older
+bundles, inspect the intact source again and regenerate the bundle to refresh input and
+output hashes before validation.
+
 Vertex `COLOR_0.r` is the generator's teamcolor weight: **0 = no tint, 1 = full tint**.
 Damage multiplies existing red by an attenuation in [0.02, 1], moving covered areas
 toward zero without increasing red or changing G/B/alpha. Zero red stays zero.
@@ -315,6 +322,7 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.4.4:** export and validate generated wrecks as a single indexed primitive for Recoil, preserving the editable scene's material assignments.
 - **0.4.3:** add configurable footprint-only grayscale soil styling, feathered mask/opacity, seeded grain and mixed baked/negative-imprint normals; always clear normal self-illumination alpha; export version-4 settings/provenance.
 - **0.4.2:** add isolated left-contact bot footprint PNG pairs, 128x128 output with 50% linear occupancy, physical sizing/anchor metadata and a Bot Footprint panel; preserve the vehicle-track channel contract.
 - **0.4.1:** add Flip Albedo Y source sampling, recipe provenance and batch fingerprinting; correct the Stout/armacv trial albedo orientation while preserving contact/depth alpha, normals and source UVs.

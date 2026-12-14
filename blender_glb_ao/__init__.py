@@ -2,7 +2,7 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 4, 3),
+    'version': (0, 4, 4),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
     'description': 'Bake vertex AO, ground plates, vehicle tracks and bot footprints; generate Armada GLB wreck bundles',
@@ -10,6 +10,7 @@ bl_info = {
 }
 
 import json
+import os
 from pathlib import Path
 import tempfile
 
@@ -404,7 +405,26 @@ class GLBAO_OT_export(SafeOperator, bpy.types.Operator, ExportHelper):
                                                if m.type == 'ARMATURE' and m.object]))
         hidden_properties = []
         scene_properties = {}
+        wreck = bool(root.get('bar_wreck_generated'))
+        original_mesh = export_mesh = None
+        original_slots = []
+        temporary_path = None
         try:
+            if wreck:
+                # Material slots split a joined Blender mesh into glTF primitives.
+                # Recoil currently misreads their indices, so export a disposable
+                # material-free mesh. The editable scene keeps every slot.
+                if root.type != 'MESH' or targets != [root]:
+                    raise ValueError('A generated wreck must have one export mesh')
+                original_mesh = root.data
+                original_slots = [(slot.link, slot.material) for slot in root.material_slots]
+                export_mesh = original_mesh.copy()
+                root.data = export_mesh
+                export_mesh.materials.clear()
+                for polygon in export_mesh.polygons:
+                    polygon.material_index = 0
+                fd, temporary_path = tempfile.mkstemp(suffix='.glb', dir=str(Path(self.filepath).resolve().parent))
+                os.close(fd)
             for owner in [context.scene, *objects, *(o.data for o in targets)]:
                 for name in list(owner.keys()):
                     if name.startswith(('bar_ao_', 'bar_wreck_', 'bar_track_')):
@@ -421,7 +441,7 @@ class GLBAO_OT_export(SafeOperator, bpy.types.Operator, ExportHelper):
                 if obj.visible_get(view_layer=context.view_layer) and not obj.hide_render:
                     obj.select_set(True)
             result = bpy.ops.export_scene.gltf(
-                filepath=self.filepath, export_format='GLB', use_selection=True, use_active_scene=True,
+                filepath=temporary_path if wreck else self.filepath, export_format='GLB', use_selection=True, use_active_scene=True,
                 export_yup=False, export_extras=True, export_tangents=True,
                 export_vertex_color='NAME', export_vertex_color_name=settings.color_attribute,
                 export_active_vertex_color_when_no_material=True, export_all_vertex_colors=False,
@@ -431,16 +451,31 @@ class GLBAO_OT_export(SafeOperator, bpy.types.Operator, ExportHelper):
             # Blender 5.2 exports registered Scene property groups as system
             # extras even when absent from scene.keys(). Strip our UI state
             # from this NEW authoring export, without touching geometry.
-            output = GLB.read(self.filepath)
+            output_path = Path(temporary_path if wreck else self.filepath)
+            output = GLB.read(output_path)
+            if wreck:
+                output.validate_wreck_geometry()
             for scene in output.document.get('scenes', []):
                 for name in ('glb_ao', 'glb_wreck', 'glb_tracks', 'glb_footprints'):
                     scene.get('extras', {}).pop(name, None)
-            Path(self.filepath).write_bytes(output.encode(output.document, output.binary))
+            output_path.write_bytes(output.encode(output.document, output.binary))
+            if wreck:
+                os.replace(temporary_path, self.filepath)
         finally:
             for owner, name, value in hidden_properties:
                 owner[name] = value
             for name in scene_properties:
                 del context.scene[name]
+            if original_mesh is not None:
+                root.data = original_mesh
+                for slot, (link, material) in zip(root.material_slots, original_slots):
+                    slot.link = link
+                    if link == 'OBJECT':
+                        slot.material = material
+                if export_mesh is not None:
+                    bpy.data.meshes.remove(export_mesh)
+            if temporary_path and os.path.exists(temporary_path):
+                os.remove(temporary_path)
             bpy.ops.object.select_all(action='DESELECT')
             for obj in previous_selection:
                 obj.select_set(True)

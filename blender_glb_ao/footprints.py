@@ -37,6 +37,25 @@ def project_footprint(triangles, ground=None, contact_height=1.0, resolution=128
     return projection
 
 
+def save_source_maps(filepath, albedo, normal):
+    """Save the unprocessed projection and its grayscale geometric coverage."""
+    path = Path(filepath).resolve()
+    if not re.fullmatch(r'f_[a-z0-9_]+_a\.png', path.name):
+        raise ValueError('Choose f_<unit>_<left_piece>_a.png')
+    if albedo.ndim != 3 or albedo.shape[-1] != 4 or normal.shape != albedo.shape or albedo.dtype != np.uint8 or normal.dtype != np.uint8:
+        raise ValueError('Source maps must be matching 8-bit RGBA images')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prefix = 'source_' + path.stem[:-2]
+    outputs = {'albedo': (path.with_name(prefix + '_a.png'), albedo),
+               'normal': (path.with_name(prefix + '_n.png'), normal),
+               'contact': (path.with_name(prefix + '_contact.png'), np.repeat(albedo[:, :, 3, None], 3, axis=2))}
+    result = {}
+    for key, (file, pixels) in outputs.items():
+        tracks.write_png(file, pixels)
+        result[key] = {'path': str(file), 'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
+    return result
+
+
 def save_bundle(filepath, projection, albedo, normal, metadata):
     path = Path(filepath).resolve()
     if not re.fullmatch(r'f_[a-z0-9_]+_a\.png', path.name):

@@ -50,6 +50,31 @@ def fixture(color_type='VEC4', component=5123, sparse=False):
     return struct.pack('<4sII', b'glTF', 2, 12 + len(body)) + body
 
 
+class WreckGeometryTests(unittest.TestCase):
+    def setUp(self):
+        self.glb = GLB(fixture())
+        self.glb.document.pop('animations')
+        binary = bytearray(self.glb.binary)
+        index = GLB.append_accessor(self.glb.document, binary, [(0,), (1,), (2,)], 5123, 'SCALAR')
+        self.glb.binary = bytes(binary)
+        self.glb.document['meshes'][0]['primitives'][0]['indices'] = index
+
+    def test_single_primitive_and_rejection_cases(self):
+        self.glb.validate_wreck_geometry()
+        primitive = self.glb.document['meshes'][0]['primitives'][0]
+        self.glb.document['meshes'][0]['primitives'].append(copy.deepcopy(primitive))
+        with self.assertRaisesRegex(ValueError, 'exactly one primitive'):
+            self.glb.validate_wreck_geometry()
+        self.glb.document['meshes'][0]['primitives'].pop()
+        index = primitive['indices']
+        binary = bytearray(self.glb.binary)
+        offset = self.glb.document['bufferViews'][self.glb.document['accessors'][index]['bufferView']]['byteOffset']
+        struct.pack_into('<H', binary, offset, 3)
+        self.glb.binary = bytes(binary)
+        with self.assertRaisesRegex(ValueError, 'out of range'):
+            self.glb.validate_wreck_geometry()
+
+
 class ColorWriterTests(unittest.TestCase):
     def test_rgb_and_everything_else_preserved(self):
         for component in (5121, 5123, 5126):
