@@ -85,6 +85,12 @@ def model_frame(root):
                               root.matrix_world.to_quaternion(), Vector((1, 1, 1)))
 
 
+def bake_frame(root):
+    # Generated wrecks export their complete object transform. Keep the ground
+    # in the exported scene's Z-up frame so it does not rotate with the wreck.
+    return Matrix.Identity(4) if root.get('bar_wreck_generated') else model_frame(root)
+
+
 def mesh_signature(mesh):
     digest = hashlib.sha256()
     for vertex in mesh.vertices:
@@ -308,7 +314,7 @@ def evaluated_copies(context, scene, material, targets, root, explode=True):
         marked = next((o for o in reversed(chain) if bool(o.get('ao_explode', False))), None)
         if marked and explode:
             groups.setdefault(marked, []).append(copy)
-    bounds = model_bounds(copies.values(), model_frame(root))
+    bounds = model_bounds(copies.values(), bake_frame(root), exact=bool(root.get('bar_wreck_generated')))
     size = max(bounds[1].x - bounds[0].x, bounds[1].y - bounds[0].y, bounds[1].z - bounds[0].z)
     separation = max(100.0, 2 * size + 3 * context.scene.glb_ao.distance)
     direction = root.matrix_world.to_3x3() @ Vector((0, 0, 1))
@@ -319,9 +325,19 @@ def evaluated_copies(context, scene, material, targets, root, explode=True):
     return copies, bounds
 
 
-def model_bounds(objects, root_matrix):
+def model_bounds(objects, root_matrix, exact=False):
     inverse = root_matrix.inverted_safe()
-    points = [inverse @ obj.matrix_world @ Vector(corner) for obj in objects for corner in obj.bound_box]
+    points = []
+    for obj in objects:
+        transform = inverse @ obj.matrix_world
+        if exact:
+            mesh = obj.to_mesh()
+            try:
+                points.extend(transform @ vertex.co for vertex in mesh.vertices)
+            finally:
+                obj.to_mesh_clear()
+        else:
+            points.extend(transform @ Vector(corner) for corner in obj.bound_box)
     if not points:
         raise ValueError('Cannot compute bounds of an empty model')
     return (Vector(tuple(min(p[i] for p in points) for i in range(3))),
@@ -353,7 +369,7 @@ def add_blocker(scene, material, root, bounds, settings):
         z = settings.ground_z
     else:
         z = settings.ground_z - 0.5 * max(width, depth)
-    add_plane(scene, material, model_frame(root), width, depth, z, '_BAR_AO_BLOCKER')
+    add_plane(scene, material, bake_frame(root), width, depth, z, '_BAR_AO_BLOCKER')
 
 
 def bake_vertex(context, settings):
@@ -378,7 +394,7 @@ def bake_vertex(context, settings):
                     copies, bounds = evaluated_copies(context, scene, material, targets, settings.root,
                                                       explode=settings.unit_type != 'WRECK')
                     if settings.unit_type == 'WRECK':
-                        inverse = model_frame(settings.root).inverted_safe()
+                        inverse = bake_frame(settings.root).inverted_safe()
                         for original, copy in copies.items():
                             transform = inverse @ copy.matrix_world
                             below = np.array([(transform @ vertex.co).z < settings.ground_z
@@ -481,7 +497,8 @@ def current_plate_dimensions(context, settings):
     targets = objects_for_model(context, settings)
     depsgraph = context.evaluated_depsgraph_get()
     evaluated = [obj.evaluated_get(depsgraph) for obj in targets]
-    bounds = model_bounds(evaluated, model_frame(settings.root))
+    bounds = model_bounds(evaluated, bake_frame(settings.root),
+                          exact=bool(settings.root.get('bar_wreck_generated')))
     return plate_dimensions(settings, bounds)
 
 
@@ -513,7 +530,7 @@ def bake_plate(context, settings, filepath):
             copies, bounds = evaluated_copies(context, scene, material, targets, settings.root, explode=False)
             width, depth = plate_dimensions(settings, bounds)
             resolution = plate_resolution(settings, bounds)
-            plane = add_plane(scene, material, model_frame(settings.root), width, depth, settings.ground_z)
+            plane = add_plane(scene, material, bake_frame(settings.root), width, depth, settings.ground_z)
             image = bpy.data.images.new('_BAR_AO_PLATE_IMAGE', width=resolution,
                                         height=resolution, alpha=True, is_data=True)
             texture = material.node_tree.nodes.new('ShaderNodeTexImage')

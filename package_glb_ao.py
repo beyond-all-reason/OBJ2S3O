@@ -1,14 +1,15 @@
 """Build the independently installable legacy add-on ZIP; no Blender needed."""
 from pathlib import Path
+import sys
 import zipfile
 
 root = Path(__file__).resolve().parent
 package = root / 'blender_glb_ao'
-destination = root / 'dist' / 'bar_glb_ao_v0.4.4.zip'
+destination = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'dist' / 'bar_glb_ao_v0.4.8.zip'
 skill = root.parent / 'BAR-Dev-MCP' / 'skills' / 'bar-generate-wrecks'
 if not (skill / 'scripts' / '__init__.py').is_file():
     raise SystemExit('Packaging requires the canonical BAR-Dev-MCP wreck skill next to OBJ2S3O')
-destination.parent.mkdir(exist_ok=True)
+destination.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
     for name in ('__init__.py', 'glb.py', 'baking.py', 'tracks.py', 'track_ui.py', 'footprint_contacts.py', 'footprint_postprocess.py', 'footprints.py', 'footprint_ui.py', 'wreck_ui.py', 'README.md', 'LICENSE'):
         path = package / name

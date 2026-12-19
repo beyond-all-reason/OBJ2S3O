@@ -2,10 +2,10 @@
 bl_info = {
     'name': 'BAR GLB AO Baker',
     'author': 'Beyond All Reason; based on ChrisFloofyKitsune and Beherith AO tooling',
-    'version': (0, 4, 4),
+    'version': (0, 4, 8),
     'blender': (5, 2, 0),
     'location': 'View3D > Sidebar > GLB AO',
-    'description': 'Bake vertex AO, ground plates, vehicle tracks and bot footprints; generate Armada GLB wreck bundles',
+    'description': 'Bake vertex AO, ground plates, vehicle tracks and bot footprints; generate GLB wreck bundles',
     'category': 'Import-Export',
 }
 
@@ -75,7 +75,7 @@ class GLBAOSettings(bpy.types.PropertyGroup):
         description='Add this amount to vertex AO brightness after Gain. A positive bias lifts shadows; a negative bias darkens them. '
                     'The result is clamped to Minimum Brightness and 1')
     ground_z: FloatProperty(name='Ground Height', default=0,
-                            description='Height of the ground plane in model-root coordinates. '
+                            description='Height of the ground plane in model-root coordinates, or scene coordinates for a generated wreck. '
                                         'Used for the vertex AO blocker, ground plate, track projection and wreck ground contact; '
                                         'set it to the level where the model meets the ground')
     walk: BoolProperty(name='Average Walk Cycle', default=False,

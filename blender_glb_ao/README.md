@@ -1,10 +1,10 @@
 # BAR GLB AO Baker
 
-Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` alpha**, black RGBA ground AO plates, vehicle-track textures, bot footprints and Armada wreck bundles. No xNormal, S3O Kit, or Skeletor installation is required. Tested with Blender 5.2.1 LTS.
+Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` alpha**, black RGBA ground AO plates, vehicle-track textures, bot footprints and Armada or Cortex wreck bundles. No xNormal, S3O Kit, or Skeletor installation is required. Tested with Blender 5.2.1 LTS.
 
 ## Install
 
-Install `bar_glb_ao_v0.4.3.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.4.8.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
 When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
@@ -15,7 +15,7 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.4.3.zip` within that repository. Building the distribution
+written to `dist/bar_glb_ao_v0.4.8.zip` within that repository. Building the distribution
 requires the sibling `BAR-Dev-MCP` checkout; using the installed ZIP does not.
 
 ## Bot footprint assets
@@ -175,7 +175,7 @@ Fetch the guide with `bar_guides_get` using `name: blender-glb-ao`.
 The AO workflow skill is not stored in this repository or included in the
 add-on ZIP.
 
-## New Armada wreck generation
+## New Armada and Cortex wreck generation
 
 In **Wreck Generation**, set **Game Repository** to the game checkout itself (the
 folder containing `units`, `scripts`, `objects3d` and `unittextures`) and enter a unit
@@ -184,6 +184,10 @@ generate damage, then bake/export a wreck bundle. The installed ZIP includes the
 canonical `BAR-Dev-MCP` wreck helpers and OBJ2S3O GLB/S3O readers. It does not read
 an Armada authoring checkout, RecoilEngine checkout or compiler checkout. When
 running directly from this source tree, helpers come from the sibling BAR-Dev-MCP.
+Delete unwanted pieces in the intact source scene before generating: the wreck
+omits them and records their names in its manifest.
+Armada and Cortex T1 and T2/T3 texture suites are supported. Heap selection continues
+to use the Armada heap catalog for both factions.
 
 Displacement defaults to **0.10** of the intact model's largest dimension and is
 limited to **0.30**. The game path, preflight interpreter, inspection-manifest path
@@ -193,10 +197,28 @@ saving persists these paths; use **Save Preferences** if automatic saving is dis
 
 Inspection uses external Python 3.11+ with `pcpp`, or a supplied inspection JSON;
 Blender does not need compiler packages installed. Outputs are a separate editable
-blend, dead GLB, manifest and unapplied integration proposal. This version does not
+blend, dead GLB, ground AO plate PNG and decal-size JSON, manifest and unapplied
+integration proposal. The plate uses the current Ground AO Plate settings, even
+when vertex AO baking is disabled. Plate settings are carried from the original
+scene through the intact source into the generated wreck scene and can be adjusted
+there before export. This version does not
 patch game definitions or shaders. The existing Armada PBR dead treatment is retained;
 continuous wreck-red material verification is a separate integration step, and alpha
 AO rendering remains deferred. Full procedures and current limits are in the skill.
+Units without an existing DEAD corpse chain, including many aircraft, need a reviewed
+corpse definition before their generated wreck can appear in game; the proposal flags this.
+You can move, rotate, scale or edit the generated wreck before export. The AO ground
+plane stays level in scene coordinates, and the exported bounds and collision proposal
+are recalculated for the final pose.
+
+For unattended batch generation from this source checkout, run
+`python OBJ2S3O/batch_wrecks.py` from the meta-repository root. It processes each
+`UnitsV2/*.glb` in a fresh background Blender process with the add-on defaults,
+including vertex AO and a ground plate. Bundles, per-unit logs and an incremental
+JSONL report are written to `UnitsV2/wrecks`. Failed units are reported and do not
+stop the remaining batch. Existing `<unit>_dead*` files are skipped on reruns.
+Run `python OBJ2S3O/batch_wrecks.py --help` for path overrides and unit filters;
+the invoking Python needs `pcpp`, and Blender 5.2+ must be available.
 
 Generated wreck GLBs contain one indexed triangle primitive. Recoil currently misreads
 indices when a mesh contains multiple primitives, which material slots can create even
@@ -322,6 +344,10 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.4.8:** support Cortex unit IDs and Cortex T1 and T2/T3 PBR texture suites in wreck generation.
+- **0.4.7:** bake wreck AO against the posed mesh and refresh exported bounds and collision fit after editing or transforming it.
+- **0.4.6:** allow pieces deleted in the source scene to be omitted from generated wrecks.
+- **0.4.5:** enable air and naval wreck inspection, preserve horizontal ground-contact damage, and include a ground AO plate in wreck bundles.
 - **0.4.4:** export and validate generated wrecks as a single indexed primitive for Recoil, preserving the editable scene's material assignments.
 - **0.4.3:** add configurable footprint-only grayscale soil styling, feathered mask/opacity, seeded grain and mixed baked/negative-imprint normals; always clear normal self-illumination alpha; export version-4 settings/provenance.
 - **0.4.2:** add isolated left-contact bot footprint PNG pairs, 128x128 output with 50% linear occupancy, physical sizing/anchor metadata and a Bot Footprint panel; preserve the vehicle-track channel contract.

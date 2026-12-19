@@ -86,7 +86,7 @@ class WreckSettings(bpy.types.PropertyGroup):
     output_folder: StringProperty(name='Wreck Output Folder', subtype='DIR_PATH',
         get=remembered_path('output_folder'), set=remember_path('output_folder'),
         description='Choose a staging folder for the finished wreck bundle. Export writes the dead GLB, an editable '
-                    'Blender file, a manifest and an integration proposal here. Review the result before adding '
+                    'Blender file, ground AO plate and JSON, manifest and integration proposal here. Review the result before adding '
                     'anything to the game')
     seed: IntProperty(name='Seed Override', default=-1, min=-1,
         description='Controls the repeatable random damage pattern. At -1, use the seed from inspection '
@@ -99,7 +99,7 @@ class WreckSettings(bpy.types.PropertyGroup):
     displacement_fraction: FloatProperty(name='Displacement Fraction', default=.10, min=0, max=.3,
         description='Maximum distance the surface can be pushed, relative to the intact model\'s largest dimension. '
                     'The default 0.10 allows up to 10% of that dimension; the maximum is 0.30 (30%). '
-                    'Ground-contact vertices stay in place and nearby movement is reduced')
+                    'Vertical movement tapers to zero at ground contact; horizontal movement remains unrestricted')
     patch_coverage: FloatProperty(name='Team-color Damage Coverage', default=.5, min=0, max=1, subtype='FACTOR',
         description='Target fraction of painted surface affected by coherent damage patches that reduce the red '
                     'team-color weight toward 0 (no tint); 1 retains full tint. Zero coverage disables damage. '
@@ -120,7 +120,7 @@ class WreckSettings(bpy.types.PropertyGroup):
                     'This field documents your evidence; it does not select or evaluate the animation')
     bake_ao: BoolProperty(name='Bake AO Before Export', default=True,
         description='Bake static vertex AO on the finished wreck before saving, using the GLB AO settings. '
-                    'Turn off for quick geometry trials; the bundle records that AO was not baked. '
+                    'Turn off to skip vertex AO; the ground AO plate is still baked. '
                     'AO is stored in color alpha; Armada PBR rendering of that channel is not yet enabled')
     summary: StringProperty(name='Inspection Result', description='Summary of the most recent inspection or generation in this scene')
 
@@ -183,10 +183,15 @@ class WRECK_OT_load(WreckOperator, bpy.types.Operator):
         old_scene = context.scene
         old_config = {prop.identifier: getattr(old_scene.glb_wreck, prop.identifier)
                       for prop in old_scene.glb_wreck.bl_rna.properties if not prop.is_readonly}
+        ao_fields = ('samples', 'distance', 'minimum', 'gain', 'bias', 'ground_z',
+                     'footprint_x', 'footprint_y', 'resolution')
+        old_ao = {name: getattr(old_scene.glb_ao, name) for name in ao_fields}
         scene = bpy.data.scenes.new(manifest['unit']+' intact source')
         context.window.scene = scene
         try:
             addon.load_glb(context, manifest['source']['authoring_glb'], recoil_z_up=True)
+            for name, value in old_ao.items():
+                setattr(scene.glb_ao, name, value)
             scene['bar_wreck_inspection'] = json.dumps(manifest)
             for name, value in old_config.items():
                 setattr(scene.glb_wreck, name, value)
@@ -203,7 +208,8 @@ class WRECK_OT_generate(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_generate'
     bl_label = 'Generate Wreck Working Scene'
     bl_description = ('Create a separate working scene from the inspected intact model. Remove pieces identified '
-                      'as debris in the corpse-1 path, apply the selected seeded deformation and team-color '
+                      'as debris in the corpse-1 path; pieces deleted from the source scene are also omitted. '
+                      'Apply the selected seeded deformation and team-color '
                       'damage, and merge the surviving geometry for export. Editable damaged pieces are kept '
                       'in a hidden collection. Inspect the silhouette and damage before exporting')
 
@@ -233,8 +239,8 @@ class WRECK_OT_generate(WreckOperator, bpy.types.Operator):
 class WRECK_OT_export(WreckOperator, bpy.types.Operator):
     bl_idname = 'glb_ao.wreck_export_bundle'
     bl_label = 'Bake AO and Save Wreck Bundle'
-    bl_description = ('From the generated wreck scene, optionally bake static AO and save the dead GLB, '
-                      'editable blend, manifest and integration proposal in Wreck Output Folder. '
+    bl_description = ('From the generated wreck scene, bake a ground AO plate and optionally bake static vertex AO; '
+                      'save the plate, dead GLB, editable blend, manifest and integration proposal in Wreck Output Folder. '
                       'Review the exported result and proposal before game integration; this does not '
                       'patch UnitDefs or deploy assets. Turn off Bake AO Before Export for quick trials')
 
