@@ -34,6 +34,7 @@ def snapshot(root):
 
 
 def run():
+    assert bpy.context.scene.glb_footprints.resolution == '512'
     selected = ['armck', 'armwar', 'armack', 'armflea', 'armfido', 'armspid', 'armvang', 'corak']
     rows, _, _ = batch.inventory(GAME, ROOT, selected)
     assert len(rows) == len(selected)
@@ -46,6 +47,7 @@ def run():
             source = Path(row['source'])
             source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
             with batch.common.isolated_scene(bpy) as scene:
+                scene.glb_footprints.resolution = '128'
                 with bpy.context.temp_override(collection=scene.collection):
                     root = addon.load_glb(bpy.context, str(source))
                 scene.glb_tracks.source_albedo = row['material']['albedo']

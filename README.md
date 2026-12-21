@@ -16,7 +16,7 @@ From this repository's root, build the installable ZIP:
 python package_glb_ao.py
 ```
 
-Install `dist/bar_glb_ao_v0.4.3.zip` through Blender's **Edit → Preferences →
+Install `dist/bar_glb_ao_v0.4.9.zip` through Blender's **Edit → Preferences →
 Add-ons → menu → Install from Disk**, enable **BAR GLB AO Baker**, and open
 the **GLB AO** tab in the 3D View sidebar (`N`). Restart Blender after updating
 an existing installation, then rebake to apply the current settings.
@@ -39,12 +39,14 @@ an existing installation, then rebake to apply the current settings.
 
 Key conventions:
 
-The **Bot Footprint** subpanel exports isolated left contact subtrees as 128x128
-PNG pairs with configurable dark grayscale/feathered-mask styling, mixed
+The **Bot Footprint** subpanel exports isolated left contact subtrees as square
+PNG pairs at 64×64, 128×128, 256×256 or 512×512 (default). It supports
+configurable dark grayscale/feathered-mask styling, mixed
 baked/imprint normals and zero normal emission alpha. The original contact span
 fills 50% of the image side; physical sizing and all settings are retained. The private game's
 `tools/bake_bot_footprints.py` inventories BOT movementclasses and exports every
-left leg from the new GLBs; artists handle BOS emission later. See the
+left leg from the new GLBs. Use `--resolution 256` to select a size in batch
+generation. Artists handle BOS emission later. See the
 [add-on documentation](blender_glb_ao/README.md#bot-footprint-assets).
 
 - **Ray Samples** defaults to **1024** and cannot be set lower. The setting

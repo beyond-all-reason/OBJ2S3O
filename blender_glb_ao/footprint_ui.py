@@ -6,11 +6,11 @@ from pathlib import Path
 import re
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
 
-from . import baking, footprint_postprocess, footprints, track_ui, tracks
+from . import baking, footprint_postprocess, footprint_resolution, footprints, track_ui, tracks
 
 DEFAULTS = footprint_postprocess.DEFAULTS
 
@@ -22,6 +22,11 @@ class FootprintSettings(bpy.types.PropertyGroup):
         description='Use this contact subtree minimum height as its reference plane without moving geometry')
     occupancy: FloatProperty(name='Image Occupancy', default=0.5, min=0.05, max=0.95,
         description='Fraction of the square image occupied by the longest sole contact span; aspect is preserved')
+    resolution: EnumProperty(name='Resolution', items=[
+        (str(size), f'{size} × {size}', f'Use {size} pixels per side')
+        for size in footprint_resolution.RESOLUTIONS
+    ], default=str(footprint_resolution.DEFAULT_RESOLUTION),
+        description='Pixel dimensions of the square footprint images; physical bounds stay the same')
     postprocess_enabled: BoolProperty(name='Soil Imprint Postprocess', default=DEFAULTS['enabled'],
         description='Style the projection as a dark grayscale soil impression. Normal emission alpha is always zero')
     brightness: FloatProperty(name='Grayscale Brightness', default=DEFAULTS['brightness'], min=0, max=1,
@@ -66,9 +71,10 @@ def bake_footprint(context, filepath, export_source=False):
     piece = candidates[0]
     objects = [obj for obj in [piece, *piece.children_recursive] if obj.type == 'MESH' and len(obj.data.polygons)]
     triangles, targets, basis, sign, surface = track_ui.model_triangles(context, with_material=True, objects=objects)
+    resolution = int(settings.resolution)
     projection = footprints.project_footprint(triangles,
         ground=None if settings.auto_ground else ao.ground_z,
-        contact_height=material.contact_height, occupancy=settings.occupancy)
+        contact_height=material.contact_height, resolution=resolution, occupancy=settings.occupancy)
     inputs = {}
     for label, field in (('albedo', 'source_albedo'), ('normal', 'source_normal')):
         value = getattr(material, field)
@@ -104,7 +110,7 @@ def bake_footprint(context, filepath, export_source=False):
                     'materials': inputs, 'frame': context.scene.frame_current + context.scene.frame_subframe,
                     'evaluated_triangles_sha256': hashlib.sha256(triangles.tobytes()).hexdigest(),
                     'evaluated_uv_tbn_sha256': hashlib.sha256(b''.join(data.tobytes() for data in surface)).hexdigest()},
-        'settings': {'resolution': 128, 'occupancy': settings.occupancy, 'supersampling': 2,
+        'settings': {'resolution': resolution, 'occupancy': settings.occupancy, 'supersampling': 2,
                      'auto_ground': settings.auto_ground, 'contact_height': material.contact_height},
         'coordinates': {'units': 'engine world units', 's3ocompat': baking.s3o_compatible(ao, context.scene),
                         'forward_root_axis': '+Y' if sign == 1 else '-Y',
@@ -130,7 +136,7 @@ def bake_footprint(context, filepath, export_source=False):
         metadata['source_outputs'] = source_outputs
     report, manifest = footprints.save_bundle(bpy.path.abspath(filepath), projection, albedo, normal, metadata)
     settings.manifest = str(manifest)
-    settings.summary = f"128 × 128; image {projection['width']:.3f} world units; contact {piece.name}"
+    settings.summary = f"{resolution} × {resolution}; image {projection['width']:.3f} world units; contact {piece.name}"
     return report
 
 
@@ -171,6 +177,7 @@ class FOOTPRINT_PT_panel(bpy.types.Panel):
         if not settings.auto_ground:
             layout.prop(context.scene.glb_ao, 'ground_z')
         layout.prop(settings, 'occupancy')
+        layout.prop(settings, 'resolution')
         material = context.scene.glb_tracks
         for field in ('contact_height', 'forward_axis', 'source_albedo', 'flip_albedo_y', 'source_normal', 'normal_y', 'normal_packing'):
             layout.prop(material, field)
@@ -188,7 +195,7 @@ class FOOTPRINT_PT_panel(bpy.types.Panel):
         for field in ('imprint_blur_px', 'imprint_depth_ratio', 'normal_blend', 'baked_normal_strength', 'normal_blur_px'):
             style.prop(settings, field)
         layout.label(text='Normal alpha: 0 (no self-illumination)')
-        layout.label(text='128 × 128; left contact and descendants only')
+        layout.label(text='Left contact and descendants only')
         layout.operator('glb_ao.bake_footprint')
         if settings.summary:
             layout.label(text=settings.summary)

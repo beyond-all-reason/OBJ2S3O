@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / 'Beyond-All-Reason-Private/tools'))
 PACKAGE = '_bar_footprint_tests'
 package = types.ModuleType(PACKAGE)
 package.__path__ = [str(ROOT / 'blender_glb_ao')]
@@ -55,7 +56,7 @@ class FootprintTests(unittest.TestCase):
                 footprints.left_contacts(tree)
 
     def test_half_image_span_square_texels_and_empty_gutters(self):
-        projection = footprints.project_footprint(patch(3, 5, -4, 4, 7.5))
+        projection = footprints.project_footprint(patch(3, 5, -4, 4, 7.5), resolution=128)
         self.assertEqual(projection['ground'], 7.5)
         self.assertEqual(projection['coverage'].shape, (128, 128))
         self.assertEqual(projection['width'], 16)
@@ -68,9 +69,23 @@ class FootprintTests(unittest.TestCase):
         for edge in (projection['coverage'][0], projection['coverage'][-1], projection['coverage'][:, 0], projection['coverage'][:, -1]):
             self.assertFalse(edge.any())
 
+    def test_resolution_changes_pixels_without_changing_physical_bounds(self):
+        triangles = patch(3, 5, -4, 4, 7.5)
+        default = footprints.project_footprint(triangles, supersampling=1)
+        self.assertEqual(default['coverage'].shape, (512, 512))
+        for size in (64, 128, 256, 512):
+            with self.subTest(size=size):
+                projection = footprints.project_footprint(triangles, resolution=size, supersampling=1)
+                self.assertEqual(projection['coverage'].shape, (size, size))
+                for field in ('bounds', 'ground', 'contact_size', 'image_center', 'width', 'length'):
+                    self.assertEqual(projection[field], default[field])
+                rows, cols = np.nonzero(projection['coverage'])
+                self.assertEqual(cols.max() - cols.min() + 1, size // 2)
+                self.assertEqual(rows.max() - rows.min() + 1, size // 8)
+
     def test_lowest_hit_depth_fade_and_neutral_outside(self):
         triangles = patch(-2, 0, -4, 4, 0) + patch(0, 2, -4, 4, 0.5)
-        projection = footprints.project_footprint(triangles)
+        projection = footprints.project_footprint(triangles, resolution=128)
         count = len(triangles)
         uv = np.full((count, 3, 2), 0.5)
         n = np.tile([0, 0, -1.0], (count, 3, 1))
@@ -105,6 +120,56 @@ class FootprintTests(unittest.TestCase):
                 np.testing.assert_array_equal(np.asarray(image), normal)
             with Image.open(source['contact']['path']) as image:
                 np.testing.assert_array_equal(np.asarray(image), np.repeat(albedo[:, :, 3, None], 3, axis=2))
+
+    def test_batch_verifies_requested_size_and_png_dimensions(self):
+        import bake_bot_footprints as batch
+        for size in (64, 128, 256, 512):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as folder:
+                folder = Path(folder)
+                projection = footprints.project_footprint(patch(3, 5, -4, 4, 7.5),
+                                                        resolution=size, supersampling=1)
+                color = np.zeros((size, size, 4), dtype=np.uint8)
+                color[:, :, 3] = np.rint(projection['coverage'] * 255).astype(np.uint8)
+                normal = np.empty_like(color)
+                normal[:] = (128, 128, 255, 0)
+                path = folder / 'f_test_foot_l_a.png'
+                sources = footprints.save_source_maps(path, color, normal)
+                metadata = {'sources': {'sha256': 'model', 'materials': {}}, 'source_outputs': sources,
+                            'settings': {'resolution': size},
+                            'postprocess': {'normal_alpha': 'zero; self-illumination disabled'}}
+                _, manifest = footprints.save_bundle(path, projection, color, normal, metadata)
+                self.assertEqual(batch.verify_bundle(folder, 'model', size), [manifest])
+                with self.assertRaisesRegex(ValueError, 'footprint bundle'):
+                    batch.verify_bundle(folder, 'model', 128 if size != 128 else 64)
+                wrong = folder / 'wrong.png'
+                tracks.write_png(wrong, np.zeros((8, 8, 4), dtype=np.uint8))
+                for section, key, message in (('outputs', 'albedo', '8-bit RGBA'),
+                                               ('source_outputs', 'contact', '8-bit source image')):
+                    report = json.loads(manifest.read_text())
+                    item = report[section][key]
+                    image = Path(item['path'])
+                    original = image.read_bytes()
+                    image.write_bytes(wrong.read_bytes())
+                    item['sha256'] = batch.common.digest(image)
+                    manifest.write_text(json.dumps(report))
+                    with self.assertRaisesRegex(ValueError, message):
+                        batch.verify_bundle(folder, 'model', size)
+                    image.write_bytes(original)
+                    item['sha256'] = batch.common.digest(image)
+                    manifest.write_text(json.dumps(report))
+
+    def test_batch_resolution_default_choices_and_invalid_values(self):
+        import bake_bot_footprints as batch
+        for args, expected in (([], 512), (['--resolution', '64'], 64), (['--resolution', '128'], 128),
+                               (['--resolution', '256'], 256), (['--resolution', '512'], 512)):
+            with self.subTest(args=args):
+                output = io.StringIO()
+                with mock.patch.object(batch, 'inventory', return_value=([], [], [])), contextlib.redirect_stdout(output):
+                    self.assertEqual(batch.main(['--dry-run', *args]), 0)
+                self.assertEqual(json.loads(output.getvalue())['resolution'], expected)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            batch.main(['--dry-run', '--resolution', '32'])
+        self.assertEqual(error.exception.code, 2)
 
     def test_explicit_bounds_cannot_clip_contact(self):
         with self.assertRaisesRegex(ValueError, 'contain all contact'):

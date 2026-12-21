@@ -4,7 +4,7 @@ Standalone Blender **5.2+** add-on for vertex ambient occlusion in **`COLOR_0` a
 
 ## Install
 
-Install `bar_glb_ao_v0.4.8.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
+Install `bar_glb_ao_v0.4.9.zip` using **Edit → Preferences → Add-ons → menu → Install from Disk**, then enable **BAR GLB AO Baker**. Open the 3D View sidebar (`N`) and select **GLB AO**.
 
 When updating an existing installation, restart Blender after installing the ZIP so all add-on modules reload. Rebake ground AO plates to apply the corrected PNG orientation.
 
@@ -15,7 +15,7 @@ python OBJ2S3O/package_glb_ao.py
 ```
 
 From the OBJ2S3O repository root, use `python package_glb_ao.py`. The ZIP is
-written to `dist/bar_glb_ao_v0.4.8.zip` within that repository. Building the distribution
+written to `dist/bar_glb_ao_v0.4.9.zip` within that repository. Building the distribution
 requires the sibling `BAR-Dev-MCP` checkout; using the installed ZIP does not.
 
 ## Bot footprint assets
@@ -24,7 +24,9 @@ Version **0.4.2** adds **Bot Footprint** / `glb_ao.bake_footprint`. Load a new G
 enter the exact imported left foot/tarsus/terminal-leg piece, and choose its verified
 source albedo and normal atlas. Toe/heel descendants remain part of that contact.
 The operator projects only this subtree, with the same UV/normal transfer as tracks.
-It preserves the source and writes a matching **128x128** RGBA pair plus JSON:
+It preserves the source and writes a matching square RGBA pair plus JSON. The
+**Resolution** setting offers 64×64, 128×128, 256×256 and 512×512, with 512×512
+as the default. Resolution changes pixel detail while preserving the physical bounds.
 
 - `f_<unit>_<left_piece>_a.png`: dark grayscale pseudo-AO RGB, feathered decal-mask alpha.
 - `f_<unit>_<left_piece>_n.png`: mixed baked/imprint normal RGB, **zero alpha** for no self-illumination.
@@ -43,6 +45,9 @@ structures via `s3o_info_struct.py`, resolves declared PBR suites and exports
 PNG/JSON bundles plus CSV/Lua metadata. Use `--dry-run` with ordinary Python;
 generation runs in Blender. Full instructions live in the sibling
 `BAR-Dev-MCP/guides/ground-decals-footprints.md`.
+
+For batch generation, pass `--resolution 256` after Blender's `--` separator
+to select a size. The same four choices and 512 default apply.
 
 Existing runtime sizes and offsets live in `gfx_decals_gl4.lua::UnitScriptDecalsNames`.
 The export is artist data, with no automatic loader. Final normal alpha matches
@@ -344,6 +349,7 @@ The Blender suite uses temporary copies of `armanac.glb`; it does not update the
 
 ## Version history
 
+- **0.4.9:** add selectable 64×64 through 512×512 bot footprint images, defaulting to 512×512.
 - **0.4.8:** support Cortex unit IDs and Cortex T1 and T2/T3 PBR texture suites in wreck generation.
 - **0.4.7:** bake wreck AO against the posed mesh and refresh exported bounds and collision fit after editing or transforming it.
 - **0.4.6:** allow pieces deleted in the source scene to be omitted from generated wrecks.

@@ -11,9 +11,10 @@ from . import tracks
 
 
 from .footprint_contacts import left_contacts
+from .footprint_resolution import DEFAULT_RESOLUTION
 
 
-def project_footprint(triangles, ground=None, contact_height=1.0, resolution=128,
+def project_footprint(triangles, ground=None, contact_height=1.0, resolution=DEFAULT_RESOLUTION,
                       occupancy=0.5, supersampling=2):
     """Fit the longest contact span to half a square image, preserving aspect."""
     triangles = np.asarray(triangles, dtype=np.float64)
